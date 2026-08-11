@@ -9,7 +9,6 @@ import { MemoryViewer } from '@/components/memory/MemoryViewer';
 import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
 import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
 import { GitDeployPanel } from '@/components/git/GitDeployPanel';
-import { AuthProvider } from '@/lib/auth/auth-context';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PromptsManager } from '@/components/layout/PromptsManager';
 
@@ -17,8 +16,7 @@ export function MainWorkspace() {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
 
   return (
-    <AuthProvider>
-      <div className="flex flex-col h-[100dvh] overflow-hidden bg-black text-[#f5f5f7] font-sans">
+    <div className="flex flex-col h-[100dvh] overflow-hidden bg-black text-[#f5f5f7] font-sans">
         <Header currentWorkspace="default-workspace" />
 
         {/* Main Workspace Body */}
@@ -60,6 +58,5 @@ export function MainWorkspace() {
         <AuthModal />
         <PromptsManager />
       </div>
-    </AuthProvider>
-  );
+    );
 }
