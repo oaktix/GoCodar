@@ -280,7 +280,7 @@ export function LandingPage() {
             </h2>
           </div>
 
-          <div className="flex justify-center space-x-6 border-b border-white/10 pb-4 mb-8 overflow-x-auto">
+          <div className="flex flex-wrap sm:flex-nowrap justify-center gap-2 sm:gap-6 border-b border-white/10 pb-4 mb-8 overflow-x-auto max-w-full">
             {([
               { id: 'build',  label: 'Auto Build & Repair' },
               { id: 'byok',   label: 'Use Any AI Model' },
@@ -290,10 +290,10 @@ export function LandingPage() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`text-sm font-medium transition-colors whitespace-nowrap pb-4 border-b-2 ${
+                className={`text-xs sm:text-sm font-medium transition-colors whitespace-nowrap px-3 py-2 rounded-xl border ${
                   activeTab === tab.id
-                    ? 'text-white border-[#2997ff] font-semibold'
-                    : 'text-[#86868b] border-transparent hover:text-white'
+                    ? 'text-white bg-[#2997ff]/20 border-[#2997ff] font-semibold'
+                    : 'text-[#86868b] border-transparent hover:text-white hover:bg-white/5'
                 }`}
               >
                 {tab.label}
@@ -359,8 +359,12 @@ export function LandingPage() {
 
       {/* Footer */}
       <footer className="relative z-10 border-t border-white/10 py-10 max-w-[980px] mx-auto px-6 text-xs text-[#86868b] flex flex-col sm:flex-row justify-between items-center gap-3">
-        <div>GoCodar — The Mobile AI Software Studio</div>
-        <div>Copyright &copy; 2026 GoCodar Inc. All rights reserved.</div>
+        <div>GoCodar &mdash; The Mobile AI Software Studio</div>
+        <div className="flex items-center gap-4">
+          <Link href="/terms" className="hover:text-white transition">Terms of Service</Link>
+          <Link href="/privacy" className="hover:text-white transition">Privacy Policy</Link>
+          <span>Copyright &copy; 2026 GoCodar Inc.</span>
+        </div>
       </footer>
     </div>
   );

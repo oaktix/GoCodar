@@ -9,58 +9,92 @@ export interface UserProfile {
   avatarUrl?: string;
   githubConnected: boolean;
   githubUsername?: string;
+  aiKeyConnected: boolean;
+  aiProvider?: string;
+  supabaseConnected: boolean;
   planId: 'free' | 'builder' | 'pro' | 'team';
+  isOnboarded: boolean;
 }
 
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
+  isOnboarded: boolean;
   isAuthModalOpen: boolean;
   openAuthModal: () => void;
   closeAuthModal: () => void;
   login: (email: string) => Promise<void>;
   register: (email: string, fullName: string) => Promise<void>;
   loginWithGitHub: () => void;
+  connectGitHub: (username: string) => void;
+  connectAiKey: (provider: string, apiKey: string) => void;
+  connectSupabase: (url: string, anonKey: string) => void;
+  updatePlan: (planId: 'free' | 'builder' | 'pro' | 'team') => void;
+  completeOnboarding: () => void;
   logout: () => void;
+  deleteAccount: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>({
-    id: 'usr_default_builder',
-    email: 'dev@gocodar.vercel.app',
-    fullName: 'GoCodar Builder',
-    avatarUrl: '/icon-192.png',
-    githubConnected: true,
-    githubUsername: 'oaktix',
-    planId: 'builder',
-  });
+  // ZERO dummy user by default — user starts as null!
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  // Load session from localStorage on client side
+  useEffect(() => {
+    try {
+      const savedUser = localStorage.getItem('gocodar_session');
+      if (savedUser) {
+        setUser(JSON.parse(savedUser));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const saveUserSession = (updatedUser: UserProfile | null) => {
+    setUser(updatedUser);
+    try {
+      if (updatedUser) {
+        localStorage.setItem('gocodar_session', JSON.stringify(updatedUser));
+      } else {
+        localStorage.removeItem('gocodar_session');
+      }
+    } catch {}
+  };
 
   const openAuthModal = () => setIsAuthModalOpen(true);
   const closeAuthModal = () => setIsAuthModalOpen(false);
 
   const login = async (email: string) => {
-    setUser({
+    const newUser: UserProfile = {
       id: `usr_${Date.now()}`,
       email,
       fullName: email.split('@')[0],
-      githubConnected: true,
-      githubUsername: 'oaktix',
+      githubConnected: false,
+      aiKeyConnected: false,
+      supabaseConnected: false,
       planId: 'free',
-    });
+      isOnboarded: false,
+    };
+    saveUserSession(newUser);
     setIsAuthModalOpen(false);
   };
 
   const register = async (email: string, fullName: string) => {
-    setUser({
+    const newUser: UserProfile = {
       id: `usr_${Date.now()}`,
       email,
       fullName,
       githubConnected: false,
+      aiKeyConnected: false,
+      supabaseConnected: false,
       planId: 'free',
-    });
+      isOnboarded: false,
+    };
+    saveUserSession(newUser);
     setIsAuthModalOpen(false);
   };
 
@@ -68,8 +102,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.location.href = `https://github.com/login/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || 'mock'}&redirect_uri=https://gocodar.vercel.app/api/auth/callback/github&scope=repo,user`;
   };
 
+  const connectGitHub = (username: string) => {
+    if (!user) return;
+    const updated = { ...user, githubConnected: true, githubUsername: username };
+    saveUserSession(updated);
+  };
+
+  const connectAiKey = (provider: string, apiKey: string) => {
+    if (!user) return;
+    const updated = { ...user, aiKeyConnected: true, aiProvider: provider };
+    saveUserSession(updated);
+  };
+
+  const connectSupabase = (url: string, anonKey: string) => {
+    if (!user) return;
+    const updated = { ...user, supabaseConnected: true };
+    saveUserSession(updated);
+  };
+
+  const updatePlan = (planId: 'free' | 'builder' | 'pro' | 'team') => {
+    if (!user) return;
+    const updated = { ...user, planId };
+    saveUserSession(updated);
+  };
+
+  const completeOnboarding = () => {
+    if (!user) return;
+    const updated = { ...user, isOnboarded: true };
+    saveUserSession(updated);
+  };
+
   const logout = () => {
-    setUser(null);
+    saveUserSession(null);
+  };
+
+  const deleteAccount = async () => {
+    saveUserSession(null);
   };
 
   return (
@@ -77,13 +145,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         isAuthenticated: Boolean(user),
+        isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected && user?.aiKeyConnected),
         isAuthModalOpen,
         openAuthModal,
         closeAuthModal,
         login,
         register,
         loginWithGitHub,
+        connectGitHub,
+        connectAiKey,
+        connectSupabase,
+        updatePlan,
+        completeOnboarding,
         logout,
+        deleteAccount,
       }}
     >
       {children}

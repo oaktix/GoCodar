@@ -447,15 +447,14 @@ export function FloatingFigures({ theme }: FloatingFiguresProps) {
                 width: fig.size * p.scale,
                 height: fig.size * p.scale,
                 color: fig.color,
-                opacity: 0,
+                opacity: 0.12,
                 animation: `
                   ${p.float} ${dur}s ease-in-out ${p.delay}s infinite,
-                  pulseGlow   ${dur * 0.6}s ease-in-out ${p.delay * 0.5}s infinite,
-                  fadeInUp    0.8s cubic-bezier(0.23,1,0.32,1) ${0.1 + i * 0.12}s forwards
+                  pulseGlow   ${dur * 0.6}s ease-in-out ${p.delay * 0.5}s infinite
                 `,
                 willChange: 'transform, opacity',
                 transformStyle: 'preserve-3d',
-                filter: `drop-shadow(0 0 12px ${fig.color}55)`,
+                filter: `drop-shadow(0 0 6px ${fig.color}22)`,
               }}
             >
               {fig.svg}

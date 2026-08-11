@@ -20,7 +20,6 @@ export function Header({ currentWorkspace = 'default-workspace' }: HeaderProps) 
     { label: 'Features', href: '/features' },
     { label: 'Overview', href: '/overview' },
     { label: 'FAQ', href: '/faq' },
-    { label: 'Diagnostics', href: '/app/admin/diagnostics' },
   ];
 
   return (
