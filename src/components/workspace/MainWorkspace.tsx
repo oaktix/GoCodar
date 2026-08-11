@@ -7,6 +7,7 @@ import { ChatView } from '@/components/agent/ChatView';
 import { MobileEditor } from '@/components/editor/MobileEditor';
 import { MemoryViewer } from '@/components/memory/MemoryViewer';
 import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
+import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
 import { AuthProvider } from '@/lib/auth/auth-context';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PromptsManager } from '@/components/layout/PromptsManager';
@@ -49,7 +50,8 @@ export function MainWorkspace() {
               </div>
             )}
             {activeTab === 'settings' && (
-              <div className="p-4 space-y-4">
+              <div className="p-4 space-y-6">
+                <SupabaseCredentialsPanel />
                 <GitHubConnectPanel />
               </div>
             )}
