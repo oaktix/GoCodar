@@ -8,6 +8,7 @@ import { MobileEditor } from '@/components/editor/MobileEditor';
 import { MemoryViewer } from '@/components/memory/MemoryViewer';
 import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
 import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
+import { GitDeployPanel } from '@/components/git/GitDeployPanel';
 import { AuthProvider } from '@/lib/auth/auth-context';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { PromptsManager } from '@/components/layout/PromptsManager';
@@ -17,38 +18,18 @@ export function MainWorkspace() {
 
   return (
     <AuthProvider>
-      <div className="flex flex-col h-screen overflow-hidden bg-black text-[#f5f5f7] font-sans">
+      <div className="flex flex-col h-[100dvh] overflow-hidden bg-black text-[#f5f5f7] font-sans">
         <Header currentWorkspace="default-workspace" />
 
         {/* Main Workspace Body */}
         <main className="flex-1 overflow-hidden relative flex">
           {/* Mobile Screen rendering active tab */}
-          <div className="w-full h-full md:hidden overflow-y-auto">
+          <div className="w-full h-full md:hidden overflow-y-auto pb-[calc(env(safe-area-inset-bottom,0px)+72px)]">
             {activeTab === 'chat' && <ChatView />}
             {activeTab === 'files' && <MobileEditor />}
             {activeTab === 'memory' && <MemoryViewer />}
-            {activeTab === 'git' && (
-              <div className="p-4 space-y-4">
-                <GitHubConnectPanel />
-              </div>
-            )}
-            {activeTab === 'deploy' && (
-              <div className="p-6 space-y-4">
-                <h2 className="text-lg font-bold text-white tracking-tight">Deployments</h2>
-                <div className="p-5 rounded-2xl bg-[#1c1c1e] border border-white/10 text-xs space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-white/60">Vercel Status:</span>
-                    <span className="font-semibold text-emerald-400">Ready (GitHub Trigger)</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-white/60">Live Domain:</span>
-                    <a href="https://gocodar.vercel.app" target="_blank" rel="noreferrer" className="text-cyan-400 font-mono hover:underline">
-                      gocodar.vercel.app
-                    </a>
-                  </div>
-                </div>
-              </div>
-            )}
+            {activeTab === 'git' && <GitDeployPanel />}
+            {activeTab === 'deploy' && <GitDeployPanel />}
             {activeTab === 'settings' && (
               <div className="p-4 space-y-6">
                 <SupabaseCredentialsPanel />
