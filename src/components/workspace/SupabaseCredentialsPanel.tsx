@@ -50,7 +50,7 @@ export function SupabaseCredentialsPanel() {
       {/* Header */}
       <div className="flex items-center justify-between pb-4 border-b border-white/10">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400">
+          <div className="p-2.5 rounded-2xl bg-[#2997ff]/10 border border-[#2997ff]/20 text-[#2997ff]">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
             </svg>
@@ -76,7 +76,7 @@ export function SupabaseCredentialsPanel() {
           onClick={() => setSupabaseMode('platform')}
           className={`py-2 px-3 rounded-xl text-xs font-semibold transition ${
             supabaseMode === 'platform'
-              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+              ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40 shadow-sm'
               : 'text-white/60 hover:text-white'
           }`}
         >
@@ -88,7 +88,7 @@ export function SupabaseCredentialsPanel() {
           onClick={() => setSupabaseMode('custom')}
           className={`py-2 px-3 rounded-xl text-xs font-semibold transition ${
             supabaseMode === 'custom'
-              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+              ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40 shadow-sm'
               : 'text-white/60 hover:text-white'
           }`}
         >
@@ -107,7 +107,7 @@ export function SupabaseCredentialsPanel() {
             onChange={(e) => setProjectUrl(e.target.value)}
             disabled={supabaseMode === 'platform'}
             placeholder="https://xxxx.supabase.co"
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 transition disabled:opacity-60 font-mono"
+            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition disabled:opacity-60 font-mono"
           />
         </div>
 
@@ -120,7 +120,7 @@ export function SupabaseCredentialsPanel() {
             onChange={(e) => setAnonKey(e.target.value)}
             disabled={supabaseMode === 'platform'}
             placeholder={supabaseMode === 'platform' ? '●●●●●●●●●●●●●●●● (Managed)' : 'eyJhbGciOiJIUzI1Ni...'}
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 transition disabled:opacity-60 font-mono"
+            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition disabled:opacity-60 font-mono"
           />
         </div>
 
@@ -132,7 +132,7 @@ export function SupabaseCredentialsPanel() {
             onChange={(e) => setServiceRoleKey(e.target.value)}
             disabled={supabaseMode === 'platform'}
             placeholder={supabaseMode === 'platform' ? '●●●●●●●●●●●●●●●● (Protected)' : 'eyJhbGciOiJIUzI1Ni...'}
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-cyan-400 transition disabled:opacity-60 font-mono"
+            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition disabled:opacity-60 font-mono"
           />
           <p className="text-[10px] text-white/40 mt-1">
             Encrypted at rest using AES-256-GCM. Stripped before sandbox execution.
@@ -175,7 +175,7 @@ export function SupabaseCredentialsPanel() {
 
           <button
             type="submit"
-            className="flex-1 py-2.5 px-4 rounded-2xl font-semibold bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 hover:opacity-90 transition text-xs shadow-md"
+            className="flex-1 py-2.5 px-4 rounded-2xl font-semibold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-xs shadow-md"
           >
             {isSaved ? 'Saved!' : 'Save Credentials'}
           </button>

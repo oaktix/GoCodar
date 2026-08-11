@@ -77,7 +77,7 @@ export function AuthModal() {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Jane Doe"
-                className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-sm text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
+                className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#2997ff] transition"
               />
             </div>
           )}
@@ -90,7 +90,7 @@ export function AuthModal() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="jane@example.com"
-              className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-sm text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
+              className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#2997ff] transition"
             />
           </div>
 
@@ -102,14 +102,14 @@ export function AuthModal() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••••••"
-              className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-sm text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
+              className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#2997ff] transition"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3.5 px-4 rounded-2xl font-semibold bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 hover:opacity-90 transition text-sm shadow-lg mt-2"
+            className="w-full py-3.5 px-4 rounded-2xl font-semibold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-lg mt-2"
           >
             {loading ? 'Processing...' : mode === 'register' ? 'Create Account' : 'Sign In'}
           </button>
@@ -120,14 +120,14 @@ export function AuthModal() {
           {mode === 'register' ? (
             <p>
               Already have an account?{' '}
-              <button onClick={() => setMode('signin')} className="text-cyan-400 hover:underline font-semibold">
+              <button onClick={() => setMode('signin')} className="text-[#2997ff] hover:underline font-semibold">
                 Sign In
               </button>
             </p>
           ) : (
             <p>
               Don't have an account yet?{' '}
-              <button onClick={() => setMode('register')} className="text-cyan-400 hover:underline font-semibold">
+              <button onClick={() => setMode('register')} className="text-[#2997ff] hover:underline font-semibold">
                 Create Account
               </button>
             </p>

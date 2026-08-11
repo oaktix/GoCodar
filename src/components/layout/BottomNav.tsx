@@ -44,7 +44,7 @@ export function BottomNav({ activeTab, onTabChange }: BottomNavProps) {
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-[#1c1c1e]/90 backdrop-blur-xl border-t border-white/10 flex justify-around items-center h-16 px-2 md:hidden font-sans">
+    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-[#121215] border-t border-white/10 flex justify-around items-center h-16 px-2 md:hidden font-sans">
       {tabs.map((t) => {
         const isActive = activeTab === t.id;
         return (
@@ -52,11 +52,11 @@ export function BottomNav({ activeTab, onTabChange }: BottomNavProps) {
             key={t.id}
             onClick={() => onTabChange(t.id)}
             className={`flex flex-col items-center justify-center flex-1 h-full py-1 transition-colors ${
-              isActive ? 'text-cyan-400 font-semibold' : 'text-white/50 hover:text-white/90'
+              isActive ? 'text-[#2997ff] font-bold' : 'text-white/50 hover:text-white/90'
             }`}
           >
             <svg className="w-5 h-5 mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={t.iconPath} />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isActive ? 2.5 : 2} d={t.iconPath} />
             </svg>
             <span className="text-[10px] tracking-tight">{t.label}</span>
           </button>

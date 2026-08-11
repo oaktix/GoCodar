@@ -79,7 +79,7 @@ export function ChatView() {
             onClick={() => setExecutionMode('plan')}
             className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center gap-1.5 ${
               executionMode === 'plan'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40 shadow-sm'
                 : 'text-white/60 hover:text-white'
             }`}
           >
@@ -93,7 +93,7 @@ export function ChatView() {
             onClick={() => setExecutionMode('build')}
             className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center gap-1.5 ${
               executionMode === 'build'
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-sm'
                 : 'text-white/60 hover:text-white'
             }`}
           >
@@ -131,7 +131,7 @@ export function ChatView() {
               {m.sender === 'user' ? 'You' : 'GoCodar'} &bull; {m.timestamp}
               {m.mode && (
                 <span className={`px-1.5 py-0.2 rounded text-[9px] uppercase font-bold tracking-wider ${
-                  m.mode === 'plan' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-emerald-500/20 text-emerald-300'
+                  m.mode === 'plan' ? 'bg-[#2997ff]/20 text-[#2997ff]' : 'bg-emerald-500/20 text-emerald-400'
                 }`}>
                   {m.mode}
                 </span>
@@ -140,7 +140,7 @@ export function ChatView() {
             <div
               className={`max-w-[85%] sm:max-w-[72%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                 m.sender === 'user'
-                  ? 'bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 font-medium rounded-br-md shadow-lg shadow-cyan-500/10'
+                  ? 'bg-[#2997ff] text-white font-medium rounded-br-md shadow-lg shadow-[#2997ff]/20'
                   : 'bg-[#1c1c1e] border border-white/10 text-[#f5f5f7] rounded-bl-md'
               }`}
             >
@@ -190,13 +190,13 @@ export function ChatView() {
                 ? 'Describe what to plan (agent will draft plan & wait for approval)...'
                 : 'Describe what to build (agent will execute changes & run sandbox builds)...'
             }
-            className="flex-1 resize-none bg-[#1c1c1e] border border-white/10 rounded-2xl px-4 py-3 text-sm text-[#f5f5f7] focus:outline-none focus:ring-2 focus:ring-cyan-500/50 placeholder-[#86868b] leading-relaxed"
+            className="flex-1 resize-none bg-[#1c1c1e] border border-white/10 rounded-2xl px-4 py-3 text-sm text-[#f5f5f7] focus:outline-none focus:ring-2 focus:ring-[#2997ff]/50 placeholder-[#86868b] leading-relaxed"
             style={{ minHeight: '44px', maxHeight: '120px' }}
           />
           <button
             onClick={handleSend}
             disabled={!input.trim() || isProcessing}
-            className="shrink-0 bg-gradient-to-r from-cyan-500 to-teal-500 hover:opacity-90 disabled:opacity-40 text-slate-950 font-bold w-11 h-11 rounded-full flex items-center justify-center transition-all shadow-lg shadow-cyan-500/20"
+            className="shrink-0 bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-40 text-white font-bold w-11 h-11 rounded-full flex items-center justify-center transition-all shadow-lg shadow-[#2997ff]/20"
           >
             <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" xmlns="http://www.w3.org/2000/svg">
               <path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>

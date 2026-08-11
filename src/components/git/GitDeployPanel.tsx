@@ -17,31 +17,24 @@ export function GitDeployPanel() {
 
   const commits: CommitItem[] = [
     {
+      hash: 'c930ffa',
+      message: 'fix: move AuthProvider to root layout.tsx so all pages have auth context',
+      author: 'oaktix',
+      timestamp: '5 mins ago',
+      pushedToGitHub: true,
+    },
+    {
       hash: 'e8b6f46',
       message: 'feat: add SupabaseCredentialsPanel allowing users to configure custom Supabase project credentials (BYOK)',
       author: 'oaktix',
-      timestamp: '10 mins ago',
+      timestamp: '15 mins ago',
       pushedToGitHub: true,
     },
     {
       hash: '686c1fc',
       message: 'feat: add Auth registration/login, GitHub connection panel, homepage pricing section, header logo and menu',
       author: 'oaktix',
-      timestamp: '25 mins ago',
-      pushedToGitHub: true,
-    },
-    {
-      hash: '52a29e3',
-      message: 'feat: add GoCodar brand logo and PWA icons, update manifest and metadata',
-      author: 'oaktix',
-      timestamp: '40 mins ago',
-      pushedToGitHub: true,
-    },
-    {
-      hash: '81471f4',
-      message: 'config: set production domain to https://gocodar.vercel.app in env and metadata',
-      author: 'oaktix',
-      timestamp: '1 hour ago',
+      timestamp: '30 mins ago',
       pushedToGitHub: true,
     },
   ];
@@ -75,7 +68,7 @@ export function GitDeployPanel() {
       <div className="p-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <div className="p-2 rounded-xl bg-white/5 border border-white/10">
-            <svg className="w-5 h-5 text-cyan-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-5 h-5 text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
             </svg>
           </div>
@@ -90,7 +83,7 @@ export function GitDeployPanel() {
             onClick={() => setActiveSubTab('diff')}
             className={`px-3 py-1 rounded-lg font-semibold transition ${
               activeSubTab === 'diff'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40'
                 : 'text-white/60 hover:text-white'
             }`}
           >
@@ -101,7 +94,7 @@ export function GitDeployPanel() {
             onClick={() => setActiveSubTab('history')}
             className={`px-3 py-1 rounded-lg font-semibold transition ${
               activeSubTab === 'history'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40'
                 : 'text-white/60 hover:text-white'
             }`}
           >
@@ -126,7 +119,7 @@ export function GitDeployPanel() {
                   return <div key={idx} className="text-white/40 font-bold">{line.text}</div>;
                 }
                 if (line.type === 'context') {
-                  return <div key={idx} className="text-cyan-400/80">{line.text}</div>;
+                  return <div key={idx} className="text-[#2997ff]/80">{line.text}</div>;
                 }
                 if (line.type === 'add') {
                   return <div key={idx} className="text-emerald-400 bg-emerald-500/10 px-1 rounded">{line.text}</div>;
@@ -148,7 +141,7 @@ export function GitDeployPanel() {
               {commits.map((c) => (
                 <div key={c.hash} className="p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-cyan-400">{c.hash}</span>
+                    <span className="font-mono font-bold text-[#2997ff]">{c.hash}</span>
                     <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 font-semibold">
                       Pushed to GitHub
                     </span>
@@ -179,7 +172,7 @@ export function GitDeployPanel() {
         <button
           onClick={handlePush}
           disabled={isPushing}
-          className="w-full py-3 px-4 rounded-2xl font-semibold bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 hover:opacity-90 transition text-xs shadow-md flex items-center justify-center gap-2"
+          className="w-full py-3 px-4 rounded-2xl font-semibold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-xs shadow-md flex items-center justify-center gap-2"
         >
           <svg className={`w-4 h-4 ${isPushing ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />

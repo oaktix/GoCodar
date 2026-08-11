@@ -68,7 +68,7 @@ export function LandingPage() {
                 direction="top"
                 animateBy="words"
                 stepDuration={0.45}
-                className="text-cyan-400"
+                className="text-[#2997ff]"
               />
             </h1>
 
@@ -77,10 +77,10 @@ export function LandingPage() {
             </p>
 
             <div className="flex items-center justify-center flex-wrap gap-5">
-              <Link href="/app" className="bg-gradient-to-r from-cyan-500 to-teal-500 hover:opacity-90 text-slate-950 font-semibold px-8 py-3.5 rounded-full transition-all text-base shadow-lg shadow-cyan-500/20">
+              <Link href="/app" className="bg-[#2997ff] hover:bg-[#0077ed] text-white font-semibold px-8 py-3.5 rounded-full transition-all text-base shadow-lg shadow-[#2997ff]/20">
                 Start Your First Project
               </Link>
-              <Link href="/pricing" className="text-cyan-400 hover:underline flex items-center gap-1 font-medium text-sm">
+              <Link href="/pricing" className="text-[#2997ff] hover:underline flex items-center gap-1 font-medium text-sm">
                 View Pricing Plans <span>&rsaquo;</span>
               </Link>
             </div>
@@ -98,9 +98,9 @@ export function LandingPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
             {[
-              { n: '01', color: '#06b6d4', title: 'Create New or Connect Existing', body: 'Start a brand-new project from scratch in plain English, or connect any existing GitHub repository to edit it on the go.' },
-              { n: '02', color: '#10b981', title: 'AI Team Builds & Tests', body: 'Specialist AI agents write code, fix compilation errors automatically up to 10 iterations, and test everything — you just review results.' },
-              { n: '03', color: '#3b82f6', title: 'Launch to the World', body: 'Commit directly to GitHub and deploy to the web with one tap from your phone. Your app goes live in minutes, not hours.' },
+              { n: '01', color: '#2997ff', title: 'Create New or Connect Existing', body: 'Start a brand-new project from scratch in plain English, or connect any existing GitHub repository to edit it on the go.' },
+              { n: '02', color: '#30d158', title: 'AI Team Builds & Tests', body: 'Specialist AI agents write code, fix compilation errors automatically up to 10 iterations, and test everything — you just review results.' },
+              { n: '03', color: '#bf5af2', title: 'Launch to the World', body: 'Commit directly to GitHub and deploy to the web with one tap from your phone. Your app goes live in minutes, not hours.' },
             ].map(({ n, color, title, body }) => (
               <GlareHover
                 key={n}
@@ -116,7 +116,7 @@ export function LandingPage() {
           </div>
 
           <div className="text-center">
-            <Link href="/how-it-works" className="text-xs text-cyan-400 font-medium hover:underline">
+            <Link href="/how-it-works" className="text-xs text-[#2997ff] font-medium hover:underline">
               Read the full technical step-by-step guide &rarr;
             </Link>
           </div>
@@ -125,7 +125,7 @@ export function LandingPage() {
         {/* Commercial Pricing Plans Section (Integrated into Homepage) */}
         <section className="max-w-[1020px] mx-auto px-6 py-20 border-t border-white/10">
           <div className="text-center max-w-2xl mx-auto mb-14">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold uppercase tracking-wider mb-4 text-cyan-400">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold uppercase tracking-wider mb-4 text-[#2997ff]">
               Commercial Pricing
             </div>
             <h2 className="text-3xl sm:text-4xl font-semibold text-white tracking-tight mb-3">
@@ -150,23 +150,23 @@ export function LandingPage() {
 
                 <ul className="space-y-3 text-xs text-white/80 mb-8">
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     1 workspace & 1 connected repository
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     1 active AI connection (BYOK)
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Basic agent access & project memory
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Basic code execution & build validation
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     7 days run history
                   </li>
                 </ul>
@@ -181,8 +181,8 @@ export function LandingPage() {
             </div>
 
             {/* BUILDER PLAN (MOST POPULAR) */}
-            <div className="relative p-8 rounded-3xl bg-[#1c1c1e] border-2 border-cyan-400 flex flex-col justify-between backdrop-blur-md shadow-2xl transition duration-300 transform md:-translate-y-2">
-              <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-cyan-400 text-slate-950">
+            <div className="relative p-8 rounded-3xl bg-[#1c1c1e] border-2 border-[#2997ff] flex flex-col justify-between backdrop-blur-md shadow-2xl transition duration-300 transform md:-translate-y-2">
+              <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#2997ff] text-white">
                 Most Popular
               </div>
 
@@ -196,27 +196,27 @@ export function LandingPage() {
 
                 <ul className="space-y-3 text-xs text-white/90 mb-8">
                   <li className="flex items-center gap-2 font-medium text-white">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Up to 5 workspaces & 10 repositories
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Multiple AI provider connections (BYOK)
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Unlimited project memory
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Expanded agent execution & longer runs
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Automatic build/test/fix loops
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Priority execution queue & 30 days history
                   </li>
                 </ul>
@@ -224,7 +224,7 @@ export function LandingPage() {
 
               <Link
                 href="/pricing"
-                className="w-full py-3 px-4 rounded-2xl font-semibold bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 hover:opacity-90 transition text-center text-xs shadow-lg"
+                className="w-full py-3 px-4 rounded-2xl font-semibold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-center text-xs shadow-lg"
               >
                 Upgrade to Builder
               </Link>
@@ -242,19 +242,19 @@ export function LandingPage() {
 
                 <ul className="space-y-3 text-xs text-white/80 mb-8">
                   <li className="flex items-center gap-2 font-medium text-white">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Unlimited workspaces & repos (fair use)
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Higher execution allowance & sandbox limits
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Advanced security controls
                   </li>
                   <li className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    <svg className="w-4 h-4 text-[#2997ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                     Extended execution history (90 days)
                   </li>
                 </ul>
@@ -292,7 +292,7 @@ export function LandingPage() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`text-sm font-medium transition-colors whitespace-nowrap pb-4 border-b-2 ${
                   activeTab === tab.id
-                    ? 'text-white border-cyan-400 font-semibold'
+                    ? 'text-white border-[#2997ff] font-semibold'
                     : 'text-[#86868b] border-transparent hover:text-white'
                 }`}
               >
@@ -302,7 +302,7 @@ export function LandingPage() {
           </div>
 
           <GlareHover
-            glareColor="#06b6d4"
+            glareColor="#2997ff"
             glareOpacity={0.1}
             className="bg-[#161617]/80 backdrop-blur-sm border border-white/10 rounded-2xl p-8 text-sm leading-relaxed mb-8 min-h-[130px] cursor-default"
           >
@@ -337,7 +337,7 @@ export function LandingPage() {
         <section className="max-w-[980px] mx-auto px-6 py-20 border-t border-white/10">
           <div className="flex items-center justify-between mb-10">
             <h2 className="text-3xl font-semibold text-white tracking-tight">Beginner FAQ</h2>
-            <Link href="/faq" className="text-xs text-cyan-400 font-medium hover:underline">
+            <Link href="/faq" className="text-xs text-[#2997ff] font-medium hover:underline">
               View all FAQs &rarr;
             </Link>
           </div>
