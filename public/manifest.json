@@ -1,0 +1,17 @@
+{
+  "name": "GoCodar - AI Development Workspace",
+  "short_name": "GoCodar",
+  "description": "Mobile-First AI Development Workspace & Agent Runtime",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#0f172a",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}

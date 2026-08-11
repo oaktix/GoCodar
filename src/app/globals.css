@@ -1,26 +1,100 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
+@layer base {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --bg-primary: #000000;
+    --bg-surface: #161617;
+    --bg-card: #1d1d1f;
+    --text-primary: #f5f5f7;
+    --text-secondary: #86868b;
+    --border-color: rgba(255, 255, 255, 0.1);
+    --accent-color: #2997ff;
+  }
+
+  [data-theme="EMBER"] {
+    --accent-color: #ff6b00;
+  }
+
+  [data-theme="FOREST"] {
+    --accent-color: #30d158;
+  }
+
+  [data-theme="TEAL"] {
+    --accent-color: #64d2ff;
+  }
+
+  [data-theme="OCEAN"] {
+    --accent-color: #2997ff;
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Geist", system-ui, sans-serif;
+  overflow-x: hidden;
 }
+
+/* Subtle Apple-style Noise & Grid Texture */
+.bg-grid-texture {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Smooth Fade & Slide Entry */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in-up {
+  animation: fadeInUp 0.55s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* 3D Float Keyframes — organic slow drift */
+@keyframes float3dA {
+  0%   { transform: translateY(0px)   rotateX(0deg)   rotateY(0deg)   rotateZ(0deg); }
+  33%  { transform: translateY(-18px) rotateX(12deg)  rotateY(-8deg)  rotateZ(3deg); }
+  66%  { transform: translateY(-8px)  rotateX(-6deg)  rotateY(14deg)  rotateZ(-4deg); }
+  100% { transform: translateY(0px)   rotateX(0deg)   rotateY(0deg)   rotateZ(0deg); }
+}
+@keyframes float3dB {
+  0%   { transform: translateY(0px)   rotateX(5deg)   rotateY(10deg)  rotateZ(0deg); }
+  40%  { transform: translateY(-22px) rotateX(-10deg) rotateY(-5deg)  rotateZ(6deg); }
+  70%  { transform: translateY(-5px)  rotateX(8deg)   rotateY(18deg)  rotateZ(-3deg); }
+  100% { transform: translateY(0px)   rotateX(5deg)   rotateY(10deg)  rotateZ(0deg); }
+}
+@keyframes float3dC {
+  0%   { transform: translateY(0px)   rotateX(-4deg)  rotateY(-6deg)  rotateZ(2deg); }
+  50%  { transform: translateY(-14px) rotateX(14deg)  rotateY(6deg)   rotateZ(-5deg); }
+  100% { transform: translateY(0px)   rotateX(-4deg)  rotateY(-6deg)  rotateZ(2deg); }
+}
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.55; filter: drop-shadow(0 0 8px currentColor); }
+  50%       { opacity: 0.90; filter: drop-shadow(0 0 20px currentColor); }
+}
+
+/* Scene perspective wrapper */
+.figures-scene {
+  perspective: 900px;
+  perspective-origin: 50% 40%;
+  transform-style: preserve-3d;
+}
+
+/* Cursor-reactive glow ring that follows the mouse */
+.cursor-glow {
+  pointer-events: none;
+  position: fixed;
+  width: 420px;
+  height: 420px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, rgba(41, 151, 255, 0.08) 0%, transparent 70%);
+  transition: opacity 0.3s ease;
+  z-index: 0;
+}
+
+/* Interactive Apple Pill Button Press Animation */
+button, a {
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease, opacity 160ms ease;
+}
+button:active, a:active { transform: scale(0.96); }
