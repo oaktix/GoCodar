@@ -6,40 +6,28 @@ import { FloatingFigures } from './FloatingFigures';
 import BlurText from './BlurText';
 import DecryptedText from './DecryptedText';
 import GlareHover from './GlareHover';
+import { Header } from '@/components/layout/Header';
 
 // Lazy-load heavy Aurora WebGL canvas
 const Aurora = lazy(() => import('./Aurora'));
 
 export function LandingPage() {
   const [activeTab, setActiveTab] = useState<'build' | 'byok' | 'memory' | 'deploy'>('build');
+  const [selectedPlan, setSelectedPlan] = useState('builder');
 
   return (
-    <div className="min-h-screen bg-black text-[#f5f5f7] font-sans antialiased selection:bg-white selection:text-black bg-grid-texture relative overflow-x-hidden">
+    <div className="min-h-screen bg-black text-[#f5f5f7] font-sans antialiased selection:bg-white selection:text-black relative overflow-x-hidden">
 
       {/* 3D Contextual Floating Figures */}
       <FloatingFigures theme="home" />
 
-      {/* ── Header ── */}
-      <header className="fixed inset-x-0 top-0 z-50 bg-black/60 backdrop-blur-2xl border-b border-white/10">
-        <div className="max-w-[1020px] mx-auto px-6 h-14 flex items-center justify-between">
-          <span className="font-semibold text-lg tracking-tight text-white">GoCodar</span>
-          <nav className="hidden sm:flex items-center space-x-7 text-[13px] text-[#86868b]">
-            <Link href="/overview"     className="hover:text-white transition-colors">Overview</Link>
-            <Link href="/how-it-works" className="hover:text-white transition-colors">How it Works</Link>
-            <Link href="/features"     className="hover:text-white transition-colors">Features</Link>
-            <Link href="/faq"          className="hover:text-white transition-colors">Beginner FAQ</Link>
-          </nav>
-          <Link href="/app" className="bg-white hover:bg-[#e8e8ed] text-black text-xs font-semibold px-4 py-2 rounded-full transition-all">
-            Start Coding Free
-          </Link>
-        </div>
-      </header>
+      {/* Header with GoCodar Logo and Full Navigation Menu */}
+      <Header />
 
       <main className="relative z-10">
 
-        {/* ── HERO with Aurora Background ── */}
+        {/* HERO with Aurora Background */}
         <section className="relative min-h-[90vh] flex flex-col items-center justify-center text-center px-6 pt-28 pb-16 overflow-hidden">
-          {/* Aurora canvas fills the hero */}
           <div className="absolute inset-0 z-0 opacity-60">
             <Suspense fallback={null}>
               <Aurora
@@ -52,7 +40,6 @@ export function LandingPage() {
             </Suspense>
           </div>
 
-          {/* Radial vignette over aurora */}
           <div className="absolute inset-0 z-[1] bg-radial-[at_50%_120%] from-transparent to-black opacity-80 pointer-events-none" />
 
           <div className="relative z-[2] max-w-[860px] mx-auto">
@@ -81,26 +68,26 @@ export function LandingPage() {
                 direction="top"
                 animateBy="words"
                 stepDuration={0.45}
-                className="text-[#2997ff]"
+                className="text-cyan-400"
               />
             </h1>
 
             <p className="text-xl sm:text-2xl text-[#86868b] max-w-2xl mx-auto font-normal leading-relaxed mb-10 text-pretty">
-              GoCodar is your personal AI studio in your pocket. Build brand-new apps from scratch or connect your existing GitHub repositories to edit and expand projects — directly from your phone.
+              Your AI. Your code. Your agent. Bring your own AI provider — we provide the workspace, skills, memory, execution and tools that turn it into a powerful development agent.
             </p>
 
             <div className="flex items-center justify-center flex-wrap gap-5">
-              <Link href="/app" className="bg-[#2997ff] hover:bg-[#0077ed] text-white font-semibold px-8 py-3.5 rounded-full transition-all text-base shadow-lg shadow-[#2997ff]/20">
+              <Link href="/app" className="bg-gradient-to-r from-cyan-500 to-teal-500 hover:opacity-90 text-slate-950 font-semibold px-8 py-3.5 rounded-full transition-all text-base shadow-lg shadow-cyan-500/20">
                 Start Your First Project
               </Link>
-              <Link href="/overview" className="text-[#2997ff] hover:underline flex items-center gap-1 font-medium">
-                Explore Overview <span>›</span>
+              <Link href="/pricing" className="text-cyan-400 hover:underline flex items-center gap-1 font-medium text-sm">
+                View Pricing Plans <span>&rsaquo;</span>
               </Link>
             </div>
           </div>
         </section>
 
-        {/* ── 3 Steps with GlareHover cards ── */}
+        {/* 3 Steps with GlareHover cards */}
         <section className="max-w-[980px] mx-auto px-6 py-20 border-t border-white/10">
           <div className="text-center max-w-2xl mx-auto mb-14">
             <p className="text-xs font-semibold text-[#86868b] uppercase tracking-widest mb-2">Simplicity First</p>
@@ -111,9 +98,9 @@ export function LandingPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
             {[
-              { n: '01', color: '#2997ff', title: 'Create New or Connect Existing', body: 'Start a brand-new project from scratch in plain English, or connect any existing GitHub repository to edit it on the go.' },
-              { n: '02', color: '#30d158', title: 'AI Team Builds & Tests', body: 'Specialist AI agents write code, fix compilation errors automatically up to 10 iterations, and test everything — you just review results.' },
-              { n: '03', color: '#bf5af2', title: 'Launch to the World', body: 'Commit directly to GitHub and deploy to the web with one tap from your phone. Your app goes live in minutes, not hours.' },
+              { n: '01', color: '#06b6d4', title: 'Create New or Connect Existing', body: 'Start a brand-new project from scratch in plain English, or connect any existing GitHub repository to edit it on the go.' },
+              { n: '02', color: '#10b981', title: 'AI Team Builds & Tests', body: 'Specialist AI agents write code, fix compilation errors automatically up to 10 iterations, and test everything — you just review results.' },
+              { n: '03', color: '#3b82f6', title: 'Launch to the World', body: 'Commit directly to GitHub and deploy to the web with one tap from your phone. Your app goes live in minutes, not hours.' },
             ].map(({ n, color, title, body }) => (
               <GlareHover
                 key={n}
@@ -129,13 +116,162 @@ export function LandingPage() {
           </div>
 
           <div className="text-center">
-            <Link href="/how-it-works" className="text-xs text-[#2997ff] font-medium hover:underline">
-              Read the full technical step-by-step guide →
+            <Link href="/how-it-works" className="text-xs text-cyan-400 font-medium hover:underline">
+              Read the full technical step-by-step guide &rarr;
             </Link>
           </div>
         </section>
 
-        {/* ── Capability Tabs ── */}
+        {/* Commercial Pricing Plans Section (Integrated into Homepage) */}
+        <section className="max-w-[1020px] mx-auto px-6 py-20 border-t border-white/10">
+          <div className="text-center max-w-2xl mx-auto mb-14">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-semibold uppercase tracking-wider mb-4 text-cyan-400">
+              Commercial Pricing
+            </div>
+            <h2 className="text-3xl sm:text-4xl font-semibold text-white tracking-tight mb-3">
+              Simple, transparent BYOK pricing.
+            </h2>
+            <p className="text-sm text-[#86868b]">
+              Zero token markups. You pay your AI provider directly. We charge only for the workspace, memory, execution, and specialist skills.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 text-left">
+            
+            {/* FREE PLAN */}
+            <div className="relative p-8 rounded-3xl bg-[#161617]/90 border border-white/10 flex flex-col justify-between backdrop-blur-sm transition duration-300">
+              <div>
+                <h3 className="text-xl font-bold text-white mb-1">Free</h3>
+                <p className="text-xs text-[#86868b] mb-4">Best for trying the platform and personal projects.</p>
+                <div className="flex items-baseline gap-1 mb-6">
+                  <span className="text-4xl font-extrabold text-white">$0</span>
+                  <span className="text-xs text-[#86868b]">/month</span>
+                </div>
+
+                <ul className="space-y-3 text-xs text-white/80 mb-8">
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    1 workspace & 1 connected repository
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    1 active AI connection (BYOK)
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Basic agent access & project memory
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Basic code execution & build validation
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    7 days run history
+                  </li>
+                </ul>
+              </div>
+
+              <Link
+                href="/app"
+                className="w-full py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white transition text-center text-xs"
+              >
+                Get Started Free
+              </Link>
+            </div>
+
+            {/* BUILDER PLAN (MOST POPULAR) */}
+            <div className="relative p-8 rounded-3xl bg-[#1c1c1e] border-2 border-cyan-400 flex flex-col justify-between backdrop-blur-md shadow-2xl transition duration-300 transform md:-translate-y-2">
+              <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-cyan-400 text-slate-950">
+                Most Popular
+              </div>
+
+              <div>
+                <h3 className="text-xl font-bold text-white mb-1">Builder</h3>
+                <p className="text-xs text-[#86868b] mb-4">Best for serious individual builders & indie hackers.</p>
+                <div className="flex items-baseline gap-1 mb-6">
+                  <span className="text-4xl font-extrabold text-white">$12</span>
+                  <span className="text-xs text-[#86868b]">/month</span>
+                </div>
+
+                <ul className="space-y-3 text-xs text-white/90 mb-8">
+                  <li className="flex items-center gap-2 font-medium text-white">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Up to 5 workspaces & 10 repositories
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Multiple AI provider connections (BYOK)
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Unlimited project memory
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Expanded agent execution & longer runs
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Automatic build/test/fix loops
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Priority execution queue & 30 days history
+                  </li>
+                </ul>
+              </div>
+
+              <Link
+                href="/pricing"
+                className="w-full py-3 px-4 rounded-2xl font-semibold bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 hover:opacity-90 transition text-center text-xs shadow-lg"
+              >
+                Upgrade to Builder
+              </Link>
+            </div>
+
+            {/* PRO PLAN */}
+            <div className="relative p-8 rounded-3xl bg-[#161617]/90 border border-white/10 flex flex-col justify-between backdrop-blur-sm transition duration-300">
+              <div>
+                <h3 className="text-xl font-bold text-white mb-1">Pro</h3>
+                <p className="text-xs text-[#86868b] mb-4">Best for power users & professional developers.</p>
+                <div className="flex items-baseline gap-1 mb-6">
+                  <span className="text-4xl font-extrabold text-white">$25</span>
+                  <span className="text-xs text-[#86868b]">/month</span>
+                </div>
+
+                <ul className="space-y-3 text-xs text-white/80 mb-8">
+                  <li className="flex items-center gap-2 font-medium text-white">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Unlimited workspaces & repos (fair use)
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Higher execution allowance & sandbox limits
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Advanced security controls
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Extended execution history (90 days)
+                  </li>
+                </ul>
+              </div>
+
+              <Link
+                href="/pricing"
+                className="w-full py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white transition text-center text-xs"
+              >
+                Upgrade to Pro
+              </Link>
+            </div>
+
+          </div>
+        </section>
+
+        {/* Capability Tabs */}
         <section className="max-w-[980px] mx-auto px-6 py-20 border-t border-white/10">
           <div className="text-center max-w-2xl mx-auto mb-12">
             <p className="text-xs font-semibold text-[#86868b] uppercase tracking-widest mb-2">Built for Trailblazers</p>
@@ -156,7 +292,7 @@ export function LandingPage() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`text-sm font-medium transition-colors whitespace-nowrap pb-4 border-b-2 ${
                   activeTab === tab.id
-                    ? 'text-white border-white font-semibold'
+                    ? 'text-white border-cyan-400 font-semibold'
                     : 'text-[#86868b] border-transparent hover:text-white'
                 }`}
               >
@@ -166,7 +302,7 @@ export function LandingPage() {
           </div>
 
           <GlareHover
-            glareColor="#2997ff"
+            glareColor="#06b6d4"
             glareOpacity={0.1}
             className="bg-[#161617]/80 backdrop-blur-sm border border-white/10 rounded-2xl p-8 text-sm leading-relaxed mb-8 min-h-[130px] cursor-default"
           >
@@ -195,20 +331,14 @@ export function LandingPage() {
               </div>
             )}
           </GlareHover>
-
-          <div className="text-center">
-            <Link href="/features" className="text-xs text-[#2997ff] font-medium hover:underline">
-              View full platform features & security specs →
-            </Link>
-          </div>
         </section>
 
-        {/* ── FAQ Summary ── */}
+        {/* FAQ Summary */}
         <section className="max-w-[980px] mx-auto px-6 py-20 border-t border-white/10">
           <div className="flex items-center justify-between mb-10">
             <h2 className="text-3xl font-semibold text-white tracking-tight">Beginner FAQ</h2>
-            <Link href="/faq" className="text-xs text-[#2997ff] font-medium hover:underline">
-              View all FAQs →
+            <Link href="/faq" className="text-xs text-cyan-400 font-medium hover:underline">
+              View all FAQs &rarr;
             </Link>
           </div>
 
@@ -227,10 +357,10 @@ export function LandingPage() {
         </section>
       </main>
 
-      {/* ── Footer ── */}
+      {/* Footer */}
       <footer className="relative z-10 border-t border-white/10 py-10 max-w-[980px] mx-auto px-6 text-xs text-[#86868b] flex flex-col sm:flex-row justify-between items-center gap-3">
         <div>GoCodar — The Mobile AI Software Studio</div>
-        <div>Copyright © 2026 GoCodar Inc. All rights reserved.</div>
+        <div>Copyright &copy; 2026 GoCodar Inc. All rights reserved.</div>
       </footer>
     </div>
   );
