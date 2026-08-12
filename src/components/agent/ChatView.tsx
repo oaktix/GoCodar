@@ -126,16 +126,26 @@ export function ChatView() {
     setIsProcessing(false);
     setActiveToolStatus('');
     setActivePersona(null);
-
-    const stoppedMsg: ChatMessage = {
-      id: Date.now().toString(),
-      sender: 'agent',
-      content: 'Process stopped by user.',
-      mode: executionMode,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      status: 'stopped',
-    };
-    setMessages((prev) => [...prev, stoppedMsg]);
+    setMessages((prev) => {
+      // Remove the placeholder agent message and any partial messages
+      const lastUserMsg = [...messages].reverse().find((m) => m.sender === 'user');
+      if (lastUserMsg) {
+        setInput(lastUserMsg.content.replace(/^\[Mode: (PLAN|BUILD)\]\n/, ''));
+      }
+      // Keep only up to the last user message
+      let cutIndex = prev.length;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].sender === 'user') {
+          cutIndex = i;
+          break;
+        }
+      }
+      const updated = prev.slice(0, cutIndex + 1); // +1 to keep the last user msg
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('gocodar_chat_messages', JSON.stringify(updated));
+      }
+      return updated.length > 0 ? updated : prev;
+    });
   };
 
   const handleRescindAction = () => {
