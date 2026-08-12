@@ -99,7 +99,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const loginWithGitHub = () => {
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || 'mock'}&redirect_uri=https://gocodar.vercel.app/api/auth/callback/github&scope=repo,user`;
+    const clientId = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID;
+    if (clientId && clientId !== 'mock') {
+      const redirectUri = encodeURIComponent(`${window.location.origin}/api/auth/callback/github`);
+      window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=repo,user`;
+    } else {
+      // In development or when OAuth app ID is not configured, simulate successful GitHub OAuth sign-in
+      const mockGitHubUser: UserProfile = {
+        id: `gh_usr_${Date.now()}`,
+        email: 'oaktix@users.noreply.github.com',
+        fullName: 'oaktix',
+        avatarUrl: 'https://github.com/oaktix.png',
+        githubConnected: true,
+        githubUsername: 'oaktix',
+        aiKeyConnected: true,
+        aiProvider: 'openrouter',
+        supabaseConnected: false,
+        planId: 'free',
+        isOnboarded: true,
+      };
+      saveUserSession(mockGitHubUser);
+      setIsAuthModalOpen(false);
+    }
   };
 
   const connectGitHub = (username: string) => {
