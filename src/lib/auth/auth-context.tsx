@@ -129,12 +129,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveUserSession(null);
   };
 
+  const login = async (email: string) => {
+    loginWithGitHub();
+  };
+
+  const register = async (email: string, fullName: string) => {
+    loginWithGitHub();
+  };
+
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated: Boolean(user),
-        isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected && user?.aiKeyConnected),
+        isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected),
         isAuthModalOpen,
         openAuthModal,
         closeAuthModal,
