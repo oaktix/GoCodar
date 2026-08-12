@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { PROVIDER_MODELS_MAP, AiModelOption } from '@/lib/ai/models';
+import { retrieveAiKey } from '@/lib/security/key-store';
 
 export function AiProviderSettingsPanel() {
   const { user, connectAiKey } = useAuth();
@@ -14,6 +15,8 @@ export function AiProviderSettingsPanel() {
   const [error, setError] = useState<string | null>(null);
 
   const isConnected = Boolean(user?.aiKeyConnected);
+  // Detect broken session: profile says connected but no actual key stored
+  const isMissingKey = isConnected && !retrieveAiKey();
   const availableModels = PROVIDER_MODELS_MAP[provider] || [];
 
   // Filter models based on search term
@@ -33,12 +36,13 @@ export function AiProviderSettingsPanel() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKey.trim() && !isConnected) {
+    const trimmedKey = apiKey.trim();
+    if (!trimmedKey) {
       setError('Please enter a valid API key.');
       return;
     }
     setError(null);
-    connectAiKey(provider, apiKey.trim() || 'CONNECTED', selectedModel);
+    connectAiKey(provider, trimmedKey, selectedModel);
     setSaved(true);
     setApiKey('');
     setTimeout(() => setSaved(false), 3000);
@@ -66,17 +70,29 @@ export function AiProviderSettingsPanel() {
 
         <span
           className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
-            isConnected
+            isMissingKey
+              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+              : isConnected
               ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
               : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
           }`}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-rose-400'}`} />
-          {isConnected ? 'Attached' : 'Missing'}
+          <span className={`w-1.5 h-1.5 rounded-full ${isMissingKey ? 'bg-amber-400 animate-pulse' : isConnected ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+          {isMissingKey ? 'Re-enter Key' : isConnected ? 'Attached' : 'Missing'}
         </span>
       </div>
 
       <form onSubmit={handleSave} className="space-y-4">
+        {/* Missing key warning */}
+        {isMissingKey && (
+          <div className="flex items-start gap-3 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+            <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            </svg>
+            <span>Your API key was lost (session reset). Please re-enter your <strong>{user?.aiProvider || 'OpenRouter'}</strong> key below to restore AI chat.</span>
+          </div>
+        )}
+
         {/* Provider Select */}
         <div>
           <label className="block text-xs font-medium text-white/70 mb-1.5">AI Provider</label>

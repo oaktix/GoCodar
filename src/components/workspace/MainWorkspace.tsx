@@ -15,6 +15,7 @@ import { useAuth } from '@/lib/auth/auth-context';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard';
 import { PromptsManager } from '@/components/layout/PromptsManager';
+import { PushNotificationManager } from '@/components/notifications/PushNotificationManager';
 
 export function MainWorkspace() {
   const { user, isAuthenticated, isOnboarded, openAuthModal } = useAuth();
@@ -132,9 +133,10 @@ export function MainWorkspace() {
 
       <BottomNav activeTab={activeTab} onTabChange={setActiveTab} />
       
-      {/* Auth Modal & Staggered Prompts */}
+      {/* Auth Modal, Staggered Prompts & Push Notifications */}
       <AuthModal />
       <PromptsManager />
+      <PushNotificationManager />
     </div>
   );
 }

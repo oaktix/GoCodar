@@ -97,14 +97,13 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   };
 
   const handleStep5AiKey = () => {
-    if (!aiKey.trim() && !user?.aiKeyConnected) {
+    const trimmedKey = aiKey.trim();
+    if (!trimmedKey) {
       setErrorMsg('Please attach an AI provider API Key to power your agent.');
       return;
     }
     setErrorMsg(null);
-    if (aiKey.trim() || user?.aiKeyConnected) {
-      connectAiKey(aiProvider, aiKey.trim() || 'CONNECTED', selectedModel);
-    }
+    connectAiKey(aiProvider, trimmedKey, selectedModel);
     setStep(6);
   };
 

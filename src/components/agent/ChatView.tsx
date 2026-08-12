@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { subscribeToPushNotifications } from '@/lib/notifications/push-service';
+import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
 
 export interface ChatMessage {
@@ -66,6 +67,11 @@ export function ChatView() {
     history.push({ role: 'user', content: `[Mode: ${executionMode.toUpperCase()}]\n${userPrompt}` });
 
     try {
+      const aiKey = retrieveAiKey();
+      if (!aiKey) {
+        throw new Error('No AI API key found. Please re-enter your key in Settings → AI Provider.');
+      }
+
       const res = await fetch('/api/agent/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -73,7 +79,7 @@ export function ChatView() {
           messages: history,
           provider: user?.aiProvider || 'openrouter',
           model: user?.aiModel || 'anthropic/claude-3.5-sonnet',
-          apiKey: user?.githubAccessToken || 'sk-or-dummy', // Using attached key from user session context
+          apiKey: aiKey,
         }),
       });
 

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { storeAiKey, clearAiKey } from '@/lib/security/key-store';
 
 export interface UserProfile {
   id: string;
@@ -114,6 +115,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const connectAiKey = (provider: string, apiKey: string, model?: string) => {
     if (!user) return;
+    // Persist the raw key to client-side store (obfuscated, separate from session JSON)
+    storeAiKey(apiKey);
     const updated = {
       ...user,
       aiKeyConnected: true,
@@ -148,6 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    clearAiKey();
     saveUserSession(null);
   };
 
