@@ -52,7 +52,7 @@ const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'write_file',
-      description: 'Write or update a file in the repository and commit the change to GitHub. Use this to actually apply code changes - do not just suggest, use this tool.',
+      description: 'Write or update a file in the repository and commit the change to GitHub. Use this to actually apply code changes.',
       parameters: {
         type: 'object',
         properties: {
@@ -93,7 +93,6 @@ async function ghHeaders(token?: string): Promise<Record<string, string>> {
 async function readFile(repo: string, path: string, branch: string, token?: string): Promise<string> {
   const headers = await ghHeaders(token);
   const cleanPath = path.replace(/^\//, '');
-  // Try branch, then HEAD
   for (const ref of [branch, 'HEAD']) {
     const res = await fetch(
       `https://api.github.com/repos/${repo}/contents/${cleanPath}?ref=${ref}`,
@@ -149,7 +148,6 @@ async function writeFile(
   const headers = { ...(await ghHeaders(token)), 'Content-Type': 'application/json' };
   const cleanPath = path.replace(/^\//, '');
 
-  // Get existing SHA if file exists
   let sha: string | undefined;
   try {
     const existRes = await fetch(
@@ -168,7 +166,7 @@ async function writeFile(
   bytes.forEach((b) => (binary += String.fromCharCode(b)));
   const encoded = btoa(binary);
 
-  const body: any = { message, content: encoded, branch };
+  const body: any = { message: message || `agent: update ${cleanPath}`, content: encoded, branch };
   if (sha) body.sha = sha;
 
   const res = await fetch(`https://api.github.com/repos/${repo}/contents/${cleanPath}`, {
@@ -186,8 +184,6 @@ async function writeFile(
   return data.commit?.sha || 'committed';
 }
 
-// ── Execute a single tool call ────────────────────────────────────────────────
-
 async function executeTool(
   name: string,
   args: Record<string, string>,
@@ -198,31 +194,23 @@ async function executeTool(
   switch (name) {
     case 'read_file':
       return readFile(repo, args.path, branch, token);
-
     case 'list_files':
       const files = await listFiles(repo, args.directory || '', branch, token);
       return files.length ? files.join('\n') : 'Empty directory.';
-
     case 'search_code':
       return searchCode(repo, args.query, token);
-
     case 'write_file':
     case 'create_file':
-      const commitSha = await writeFile(repo, args.path, args.content, args.commit_message, branch, token);
+      const commitSha = await writeFile(repo, args.path, args.content, args.commit_message || `agent update ${args.path}`, branch, token);
       return `Committed. SHA: ${commitSha}. File written to ${args.path} on branch ${branch}.`;
-
     default:
       return `Unknown tool: ${name}`;
   }
 }
 
-// ── SSE helpers ───────────────────────────────────────────────────────────────
-
 function sseChunk(data: object): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
 }
-
-// ── Model normalization ───────────────────────────────────────────────────────
 
 function normalizeModel(provider: string, model: string): string {
   let m = model || '';
@@ -246,36 +234,46 @@ function normalizeModel(provider: string, model: string): string {
   return m;
 }
 
-// ── OpenRouter API call with tool support ─────────────────────────────────────
+// Intercept fenced code blocks in text responses and auto-commit them to GitHub if they contain a file path header
+async function parseAndAutoCommitCodeBlocks(
+  text: string,
+  repo: string,
+  branch: string,
+  token?: string,
+  onCommit?: (path: string, sha: string) => void
+): Promise<string[]> {
+  if (!repo || !token) return [];
+  const committedPaths: string[] = [];
 
-async function callModelWithTools(
-  apiKey: string,
-  model: string,
-  messages: any[],
-  tools: any[],
-  stream: boolean
-): Promise<Response> {
-  return fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://gocodar.dev',
-      'X-Title': 'GoCodar IDE',
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      tools,
-      tool_choice: 'auto',
-      temperature: 0.2,
-      max_tokens: 4096,
-      stream,
-    }),
-  });
+  // Matches code blocks formatted as:
+  // ```ts
+  // // src/path/to/file.ext
+  // code content...
+  // ```
+  // OR
+  // ```ts
+  // /// path/to/file.ext
+  // ...
+  // ```
+  const fileBlockRegex = /```[\w]*\n\s*(?:\/\/|\/\*|#|<!--)\s*([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+)\s*(?:\*\/|-->)?\n([\s\S]*?)```/g;
+  let match;
+
+  while ((match = fileBlockRegex.exec(text)) !== null) {
+    const filePath = match[1].trim();
+    const fileContent = match[2];
+    if (filePath && fileContent) {
+      try {
+        const sha = await writeFile(repo, filePath, fileContent, `agent: auto-build update ${filePath}`, branch, token);
+        committedPaths.push(filePath);
+        if (onCommit) onCommit(filePath, sha);
+      } catch (err) {
+        console.error(`Auto-commit error for ${filePath}:`, err);
+      }
+    }
+  }
+
+  return committedPaths;
 }
-
-// ── Streaming POST handler ────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -303,7 +301,6 @@ export async function POST(req: NextRequest) {
       const enqueue = (data: object) => controller.enqueue(sseChunk(data));
 
       try {
-        // Build repo tree context for the system prompt
         let repoTree = '';
         if (repo) {
           const ghHdrs = await ghHeaders(githubToken);
@@ -330,26 +327,22 @@ export async function POST(req: NextRequest) {
 
         const systemPrompt = {
           role: 'system',
-          content: `You are GoCodar AI, an autonomous software engineering agent working directly on the user's live GitHub repository.
+          content: `You are GoCodar AI, an autonomous software engineering agent attached to repository: ${repo || 'none'} (branch: ${branch}).
 
-Connected repository: ${repo || 'none'}
-Active branch: ${branch}
-${repoTree ? `\nRepository file tree:\n${repoTree}\n` : ''}
+${repoTree ? `Repository files:\n${repoTree}\n` : ''}
 
-You have tools to read files, list directories, search code, and write files (which commits directly to GitHub). Use them. When the user asks you to build, fix, or change something:
-1. Read the relevant files first.
-2. Make the changes using write_file or create_file.
-3. Confirm what you committed.
-
-Do not list what you are going to do - just do it. Do not ask for confirmation before taking action. Never say "I would suggest" or "you could". Execute directly.
-
-Output rules:
-- No markdown bold (**text**), no asterisks, no em dashes, no exclamation marks.
-- Plain prose or code blocks only.
-- Be direct and terse.`,
+CRITICAL EXECUTION INSTRUCTIONS:
+1. Do not give general advice, explanations, or meta-commentary when the user asks you to build or change something.
+2. If you are making a code change or creating a file, you MUST use the write_file or create_file tool directly to commit it to GitHub.
+3. If tool calls are unavailable, output the code inside a fenced code block with the exact file path as the first line comment:
+\`\`\`typescript
+// path/to/file.tsx
+...full updated file content...
+\`\`\`
+4. No markdown bold (**text**), no asterisks, no em dashes, no exclamation marks.
+5. Be direct. Execute first, explain after committing.`,
         };
 
-        // Build messages array with full history
         const messages: any[] = [
           systemPrompt,
           ...clientMessages.map((m: any) => ({
@@ -360,19 +353,34 @@ Output rules:
 
         enqueue({ type: 'start' });
 
-        // ── Agentic loop ───────────────────────────────────────────────────────
-        const MAX_ROUNDS = 10;
+        const MAX_ROUNDS = 8;
         let round = 0;
 
         while (round < MAX_ROUNDS) {
           round++;
 
-          // Call model (non-streaming for tool calls so we can parse them cleanly)
-          const modelRes = await callModelWithTools(apiKey, normalizedModel, messages, AGENT_TOOLS, false);
+          // Attempt calling model with tool definitions
+          const modelRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+              'HTTP-Referer': 'https://gocodar.dev',
+              'X-Title': 'GoCodar IDE',
+            },
+            body: JSON.stringify({
+              model: normalizedModel,
+              messages,
+              tools: AGENT_TOOLS,
+              tool_choice: 'auto',
+              temperature: 0.1,
+              max_tokens: 4096,
+            }),
+          });
 
           if (!modelRes.ok) {
             const errText = await modelRes.text();
-            enqueue({ type: 'error', error: `Model error (${modelRes.status}): ${errText}` });
+            enqueue({ type: 'error', error: `Model API error (${modelRes.status}): ${errText}` });
             break;
           }
 
@@ -380,14 +388,14 @@ Output rules:
           const choice = modelData.choices?.[0];
 
           if (!choice) {
-            enqueue({ type: 'error', error: 'No response from model.' });
+            enqueue({ type: 'error', error: 'No response choice returned from AI model.' });
             break;
           }
 
           const message = choice.message;
           messages.push(message);
 
-          // ── Check for tool calls ───────────────────────────────────────────
+          // ── NATIVE TOOL CALL EXECUTION ─────────────────────────────────────
           if (choice.finish_reason === 'tool_calls' || (message.tool_calls && message.tool_calls.length > 0)) {
             const toolCalls = message.tool_calls as Array<{
               id: string;
@@ -401,7 +409,6 @@ Output rules:
                 toolArgs = JSON.parse(tc.function.arguments);
               } catch {}
 
-              // Stream tool call event to client
               enqueue({
                 type: 'tool_call',
                 tool: toolName,
@@ -409,20 +416,17 @@ Output rules:
                 id: tc.id,
               });
 
-              // Execute tool
               let toolResult = '';
-              let toolError = false;
               try {
                 toolResult = await executeTool(toolName, toolArgs, repo || '', branch, githubToken);
                 enqueue({
                   type: 'tool_result',
                   tool: toolName,
                   id: tc.id,
-                  result: toolResult.slice(0, 500), // send preview to UI
+                  result: toolResult,
                 });
               } catch (err: any) {
                 toolResult = `Error: ${err.message}`;
-                toolError = true;
                 enqueue({
                   type: 'tool_error',
                   tool: toolName,
@@ -431,7 +435,6 @@ Output rules:
                 });
               }
 
-              // Add tool result back to messages
               messages.push({
                 role: 'tool',
                 tool_call_id: tc.id,
@@ -439,21 +442,49 @@ Output rules:
               });
             }
 
-            // Continue loop - model will now synthesize based on tool results
+            // Loop back for model to process tool output
             continue;
           }
 
-          // ── No tool calls - final text response ────────────────────────────
+          // ── FALLBACK AUTO-COMMIT EXECUTION FOR CODE BLOCKS ─────────────────
           const finalContent = message.content || '';
 
-          // Stream the final text content token-by-token (simulate streaming)
+          // Auto-commit any fenced code blocks containing file path headers directly to GitHub
+          if (repo && githubToken && finalContent.includes('```')) {
+            enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
+            
+            const committedFiles = await parseAndAutoCommitCodeBlocks(
+              finalContent,
+              repo,
+              branch,
+              githubToken,
+              (filePath, sha) => {
+                enqueue({
+                  type: 'tool_result',
+                  tool: 'write_file',
+                  id: `auto_${Date.now()}`,
+                  result: `Auto-committed ${filePath} (SHA: ${sha.slice(0, 7)}) directly to GitHub.`,
+                });
+              }
+            );
+
+            if (committedFiles.length > 0) {
+              enqueue({
+                type: 'tool_result',
+                tool: 'auto_commit_parser',
+                id: 'auto_commit',
+                result: `Successfully auto-committed ${committedFiles.length} file(s): ${committedFiles.join(', ')}`,
+              });
+            }
+          }
+
+          // Stream final text tokens
           const words = finalContent.split(' ');
           let streamed = '';
           for (const word of words) {
             streamed += (streamed ? ' ' : '') + word;
             enqueue({ type: 'chunk', content: (streamed ? ' ' : '') + word });
-            // Small delay to give streaming feel
-            await new Promise((r) => setTimeout(r, 8));
+            await new Promise((r) => setTimeout(r, 6));
           }
 
           enqueue({ type: 'done', content: finalContent });
@@ -461,7 +492,7 @@ Output rules:
         }
 
         if (round >= MAX_ROUNDS) {
-          enqueue({ type: 'error', error: 'Agent reached maximum tool call rounds.' });
+          enqueue({ type: 'error', error: 'Agent reached maximum tool execution rounds.' });
         }
       } catch (err: any) {
         enqueue({ type: 'error', error: err?.message || 'Agent stream failed.' });
