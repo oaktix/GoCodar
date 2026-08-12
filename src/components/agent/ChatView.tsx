@@ -5,6 +5,21 @@ import { subscribeToPushNotifications } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
 
+export interface ToolActivity {
+  id: string;
+  tool: string;
+  args?: Record<string, any>;
+  status: 'running' | 'done' | 'error';
+  result?: string;
+  error?: string;
+}
+
+export interface PlanStep {
+  id: string;
+  description: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'agent';
@@ -12,6 +27,18 @@ export interface ChatMessage {
   timestamp: string;
   mode?: 'plan' | 'build';
   status?: 'queued' | 'thinking' | 'done' | 'error' | 'stopped';
+  tools?: ToolActivity[];
+  planSteps?: PlanStep[];
+  planApproved?: boolean;
+}
+
+function cleanOutput(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/[\u2014\u2013—–]/g, ', ') // replace em/en dashes with comma
+    .replace(/!/g, '.')                 // replace exclamation marks with period
+    .replace(/\*\*([^*]+)\*\*/g, '$1')   // strip bold Markdown stars
+    .replace(/\*([^*]+)\*/g, '$1');      // strip italic stars
 }
 
 export function ChatView() {
@@ -32,7 +59,7 @@ export function ChatView() {
       {
         id: '1',
         sender: 'agent',
-        content: `Connected to **${user?.aiProvider || 'OpenRouter'}** (${user?.aiModel || 'Claude 3.5'}). Ask me to inspect your repo, outline plans, or build features.`,
+        content: `Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || 'anthropic/claude-3.5-sonnet'}. Ready to read files, search code, and write directly to your repo.`,
         timestamp: 'Just now',
       },
     ];
@@ -40,8 +67,8 @@ export function ChatView() {
 
   const [input, setInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [activeToolStatus, setActiveToolStatus] = useState<string>('');
   const [executionMode, setExecutionMode] = useState<'plan' | 'build'>('plan');
-  const [pushEnabled, setPushEnabled] = useState<boolean>(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   
   // Process Abort Controller for stopping agent runs in-flight
@@ -58,12 +85,7 @@ export function ChatView() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
-  const handleEnablePush = async () => {
-    const success = await subscribeToPushNotifications();
-    setPushEnabled(success);
-  };
+  }, [messages, activeToolStatus]);
 
   // Stop active AI process / stream execution
   const handleStopProcess = () => {
@@ -72,11 +94,12 @@ export function ChatView() {
       abortControllerRef.current = null;
     }
     setIsProcessing(false);
+    setActiveToolStatus('');
 
     const stoppedMsg: ChatMessage = {
       id: Date.now().toString(),
       sender: 'agent',
-      content: '⏹️ Process stopped by user.',
+      content: 'Process stopped by user.',
       mode: executionMode,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: 'stopped',
@@ -88,13 +111,11 @@ export function ChatView() {
   const handleRescindAction = () => {
     if (messages.length <= 1) return;
 
-    // Find last user message to restore to input bar
     const lastUserMsg = [...messages].reverse().find((m) => m.sender === 'user');
     if (lastUserMsg) {
       setInput(lastUserMsg.content.replace(/^\[Mode: (PLAN|BUILD)\]\n/, ''));
     }
 
-    // Pop the last user & agent message turn
     setMessages((prev) => {
       let cutIndex = prev.length;
       for (let i = prev.length - 1; i >= 0; i--) {
@@ -117,7 +138,7 @@ export function ChatView() {
         {
           id: Date.now().toString(),
           sender: 'agent',
-          content: `Chat memory reset. Connected to **${user?.aiProvider || 'OpenRouter'}** (${user?.aiModel || 'Claude 3.5'}). What would you like to build next?`,
+          content: `Chat memory reset. Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || 'anthropic/claude-3.5-sonnet'}. What would you like to build?`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ];
@@ -128,44 +149,59 @@ export function ChatView() {
     }
   };
 
-  const handleSend = async () => {
-    if (!input.trim() || isProcessing) return;
+  // Send prompt and handle streaming SSE tool loop
+  const handleSend = async (overridePrompt?: string, forceMode?: 'plan' | 'build') => {
+    const userPrompt = (overridePrompt || input).trim();
+    if (!userPrompt || isProcessing) return;
 
-    const userPrompt = input.trim();
+    const modeToUse = forceMode || executionMode;
+
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       sender: 'user',
       content: userPrompt,
-      mode: executionMode,
+      mode: modeToUse,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
     setMessages((prev) => [...prev, userMsg]);
-    setInput('');
+    if (!overridePrompt) setInput('');
     setIsProcessing(true);
+    setActiveToolStatus('Connecting to AI agent...');
 
-    // Initialize AbortController
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    // Prepare message history for live AI endpoint
+    const agentMsgId = (Date.now() + 1).toString();
+    const placeholderAgentMsg: ChatMessage = {
+      id: agentMsgId,
+      sender: 'agent',
+      content: '',
+      mode: modeToUse,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      status: 'thinking',
+      tools: [],
+    };
+
+    setMessages((prev) => [...prev, placeholderAgentMsg]);
+
     const history = messages
       .filter((m) => m.sender === 'user' || m.sender === 'agent')
-      .slice(-12)
+      .slice(-10)
       .map((m) => ({
         role: m.sender === 'user' ? 'user' : 'assistant',
         content: m.content,
       }));
 
-    history.push({ role: 'user', content: `[Mode: ${executionMode.toUpperCase()}]\n${userPrompt}` });
+    history.push({ role: 'user', content: `[Mode: ${modeToUse.toUpperCase()}]\n${userPrompt}` });
 
     try {
       const aiKey = retrieveAiKey();
       if (!aiKey) {
-        throw new Error('No AI API key found. Please re-enter your key in Settings → AI Provider.');
+        throw new Error('No AI API key found. Re-enter your key in Settings.');
       }
 
-      const res = await fetch('/api/agent/chat', {
+      const res = await fetch('/api/agent/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -180,53 +216,165 @@ export function ChatView() {
         }),
       });
 
-      const data = await res.json();
-
-      if (!res.ok || data.error) {
-        throw new Error(data.error || 'Failed to receive response from AI model.');
+      if (!res.ok || !res.body) {
+        throw new Error(`Failed to start agent stream (${res.status})`);
       }
 
-      const agentMsg: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        sender: 'agent',
-        content: data.content,
-        mode: executionMode,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-      setMessages((prev) => [...prev, agentMsg]);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data: ')) continue;
+          const jsonStr = trimmed.slice(6);
+
+          try {
+            const event = JSON.parse(jsonStr);
+
+            if (event.type === 'start') {
+              setActiveToolStatus('Agent initialized.');
+            } else if (event.type === 'tool_call') {
+              const statusText = `Executing ${event.tool}${event.args?.path ? `: ${event.args.path}` : ''}...`;
+              setActiveToolStatus(statusText);
+
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  const tools = msg.tools || [];
+                  return {
+                    ...msg,
+                    tools: [
+                      ...tools,
+                      {
+                        id: event.id,
+                        tool: event.tool,
+                        args: event.args,
+                        status: 'running',
+                      },
+                    ],
+                  };
+                })
+              );
+            } else if (event.type === 'tool_result') {
+              setActiveToolStatus(`Completed ${event.tool}`);
+
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  const tools = (msg.tools || []).map((t) =>
+                    t.id === event.id ? { ...t, status: 'done' as const, result: event.result } : t
+                  );
+                  return { ...msg, tools };
+                })
+              );
+            } else if (event.type === 'tool_error') {
+              setActiveToolStatus(`Error in ${event.tool}`);
+
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  const tools = (msg.tools || []).map((t) =>
+                    t.id === event.id ? { ...t, status: 'error' as const, error: event.error } : t
+                  );
+                  return { ...msg, tools };
+                })
+              );
+            } else if (event.type === 'chunk') {
+              const cleanChunk = cleanOutput(event.content || '');
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  return {
+                    ...msg,
+                    content: msg.content + cleanChunk,
+                    status: 'thinking',
+                  };
+                })
+              );
+            } else if (event.type === 'done') {
+              setActiveToolStatus('');
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+
+                  let planSteps: PlanStep[] = [];
+                  if (modeToUse === 'plan' && msg.content.includes('1.')) {
+                    planSteps = msg.content
+                      .split('\n')
+                      .filter((l) => /^\d+\./.test(l.trim()))
+                      .map((l, idx) => ({
+                        id: String(idx + 1),
+                        description: l.trim().replace(/^\d+\.\s*/, ''),
+                        status: 'pending',
+                      }));
+                  }
+
+                  return {
+                    ...msg,
+                    status: 'done',
+                    planSteps: planSteps.length > 0 ? planSteps : undefined,
+                  };
+                })
+              );
+            } else if (event.type === 'error') {
+              throw new Error(event.error || 'Agent stream error');
+            }
+          } catch (e: any) {
+            if (e.message && e.message !== 'Unexpected end of JSON input') {
+              console.error('SSE parse error:', e);
+            }
+          }
+        }
+      }
     } catch (err: any) {
-      if (err.name === 'AbortError') {
-        // Handled in handleStopProcess
-        return;
-      }
-      const errorMsg: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        sender: 'agent',
-        content: `⚠️ **Connection Error**: ${err?.message || 'Unable to reach AI provider.'}`,
-        mode: executionMode,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        status: 'error',
-      };
-      setMessages((prev) => [...prev, errorMsg]);
+      if (err.name === 'AbortError') return;
+
+      setMessages((prev) =>
+        prev.map((msg) => {
+          if (msg.id !== agentMsgId) return msg;
+          return {
+            ...msg,
+            content: cleanOutput(`Connection error: ${err?.message || 'Unable to reach AI provider.'}`),
+            status: 'error',
+          };
+        })
+      );
     } finally {
       setIsProcessing(false);
+      setActiveToolStatus('');
       abortControllerRef.current = null;
     }
   };
 
+  const handleProceedWithPlan = (msg: ChatMessage) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, planApproved: true } : m))
+    );
+    setExecutionMode('build');
+    handleSend(`Proceed with implementation plan:\n${msg.content}`, 'build');
+  };
+
   return (
-    <div className="flex flex-col h-full bg-black font-sans">
+    <div className="flex flex-col h-full bg-[#0a0a0c] text-white font-sans selection:bg-blue-500/30">
       {/* Header Bar */}
-      <div className="px-4 py-2.5 bg-[#1c1c1e] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="px-4 py-3 bg-[#121215] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
         {/* Mode Switcher */}
-        <div className="flex items-center gap-1 bg-black/40 p-1 rounded-2xl border border-white/10">
+        <div className="flex items-center gap-1.5 bg-black/60 p-1 rounded-xl border border-white/10">
           <button
             onClick={() => setExecutionMode('plan')}
-            className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
               executionMode === 'plan'
-                ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40 shadow-sm'
-                : 'text-white/60 hover:text-white'
+                ? 'bg-blue-600/30 text-blue-400 border border-blue-500/50 shadow-sm'
+                : 'text-white/50 hover:text-white'
             }`}
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -237,10 +385,10 @@ export function ChatView() {
 
           <button
             onClick={() => setExecutionMode('build')}
-            className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
               executionMode === 'build'
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-sm'
-                : 'text-white/60 hover:text-white'
+                ? 'bg-emerald-600/30 text-emerald-400 border border-emerald-500/50 shadow-sm'
+                : 'text-white/50 hover:text-white'
             }`}
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -252,12 +400,11 @@ export function ChatView() {
 
         {/* Action controls & Model indicator */}
         <div className="flex items-center gap-2">
-          {/* Rescind Last Action button */}
           <button
             onClick={handleRescindAction}
             disabled={messages.length <= 1 || isProcessing}
-            className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white transition flex items-center gap-1.5 text-[11px]"
-            title="Rescind last prompt action and restore prompt"
+            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white transition flex items-center gap-1.5 text-[11px]"
+            title="Rescind last prompt action"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
@@ -265,14 +412,16 @@ export function ChatView() {
             Rescind
           </button>
 
-          <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/70 text-[11px] font-mono flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            {user?.aiModel || 'claude-3.5-sonnet'}
-          </span>
+          {/* Active Model Indicator */}
+          <div className="px-3 py-1 rounded-lg bg-white/5 border border-white/10 text-white/80 text-[11px] font-mono flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-white/40">Model:</span>
+            <span className="font-semibold text-white">{user?.aiModel || 'claude-3.5-sonnet'}</span>
+          </div>
 
           <button
             onClick={handleClearHistory}
-            className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 hover:text-rose-400 transition"
+            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/50 hover:text-rose-400 transition"
             title="Clear conversation history"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -289,44 +438,96 @@ export function ChatView() {
             key={m.id}
             className={`flex flex-col ${m.sender === 'user' ? 'items-end' : 'items-start'}`}
           >
-            <div className="flex items-center gap-2 mb-1 text-[10px] text-white/40">
+            <div className="flex items-center gap-2 mb-1 text-[10px] text-white/40 font-mono">
               <span>{m.sender === 'user' ? 'You' : 'GoCodar AI'}</span>
-              <span>•</span>
+              <span>.</span>
               <span>{m.timestamp}</span>
               {m.mode && (
-                <span className={`capitalize px-1.5 py-0.2 rounded font-semibold ${m.mode === 'plan' ? 'bg-[#2997ff]/20 text-[#2997ff]' : 'bg-emerald-500/20 text-emerald-400'}`}>
+                <span className={`capitalize px-1.5 py-0.2 rounded font-semibold ${m.mode === 'plan' ? 'bg-blue-500/20 text-blue-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
                   {m.mode}
                 </span>
               )}
             </div>
 
             <div
-              className={`max-w-[85%] sm:max-w-[75%] p-4 rounded-2xl text-xs leading-relaxed ${
+              className={`max-w-[90%] sm:max-w-[80%] p-4 rounded-2xl text-xs leading-relaxed ${
                 m.sender === 'user'
-                  ? 'bg-[#2997ff] text-white rounded-br-none shadow-md font-medium'
+                  ? 'bg-blue-600 text-white rounded-br-none shadow-md font-medium'
                   : m.status === 'stopped'
                   ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300 rounded-bl-none font-mono'
-                  : 'bg-[#1c1c1e] border border-white/10 text-[#f5f5f7] rounded-bl-none shadow-sm whitespace-pre-wrap font-mono'
+                  : 'bg-[#151518] border border-white/10 text-white/90 rounded-bl-none shadow-sm font-mono'
               }`}
             >
-              {m.content}
+              {/* Tool Activity Timeline */}
+              {m.tools && m.tools.length > 0 && (
+                <div className="mb-3 space-y-1.5 p-2.5 rounded-xl bg-black/40 border border-white/10 text-[11px]">
+                  <div className="text-white/40 font-sans text-[10px] uppercase tracking-wider mb-1">Agent Skill Execution</div>
+                  {m.tools.map((t) => (
+                    <div key={t.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                      <div className="flex items-center gap-2 truncate">
+                        {t.status === 'running' && (
+                          <svg className="w-3 h-3 animate-spin text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                          </svg>
+                        )}
+                        {t.status === 'done' && (
+                          <svg className="w-3 h-3 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                          </svg>
+                        )}
+                        {t.status === 'error' && (
+                          <svg className="w-3 h-3 text-rose-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                        )}
+                        <span className="text-blue-300 font-semibold">{t.tool}</span>
+                        {t.args?.path && <span className="text-white/60 truncate">{t.args.path}</span>}
+                        {t.args?.query && <span className="text-white/60 truncate">"{t.args.query}"</span>}
+                      </div>
+                      <span className={`text-[10px] uppercase font-sans ${t.status === 'done' ? 'text-emerald-400' : t.status === 'error' ? 'text-rose-400' : 'text-blue-400 animate-pulse'}`}>
+                        {t.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Main Content */}
+              <div className="whitespace-pre-wrap">{m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}</div>
+
+              {/* Implementation Plan Proceed Button */}
+              {m.planSteps && m.planSteps.length > 0 && !m.planApproved && (
+                <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-2">
+                  <div className="text-blue-300 font-sans text-xs font-medium">Implementation Plan Ready</div>
+                  <button
+                    onClick={() => handleProceedWithPlan(m)}
+                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-medium text-xs shadow-lg transition flex items-center justify-center gap-2"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Proceed with Implementation
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ))}
 
+        {/* Live Processing Indicator */}
         {isProcessing && (
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/10 text-xs text-white/70 font-mono">
-            <div className="flex items-center gap-2">
-              <svg className="w-4 h-4 animate-spin text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div className="p-3 rounded-xl bg-[#151518] border border-white/10 text-xs text-white/80 font-mono flex items-center justify-between gap-3 shadow-md">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <svg className="w-4 h-4 animate-spin text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              <span>AI agent processing response...</span>
+              <span className="truncate text-blue-300 font-medium">{activeToolStatus || 'AI agent processing...'}</span>
             </div>
 
-            {/* Stop Process Button */}
             <button
               onClick={handleStopProcess}
-              className="px-3 py-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 text-[11px] font-bold transition flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 text-[11px] font-medium transition flex items-center gap-1.5 shrink-0"
             >
               <span className="w-2 h-2 bg-rose-400 rounded-sm" />
               Stop Process
@@ -338,7 +539,7 @@ export function ChatView() {
       </div>
 
       {/* Message Input Box */}
-      <div className="p-3 bg-[#1c1c1e] border-t border-white/10">
+      <div className="p-3 bg-[#121215] border-t border-white/10">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -352,16 +553,16 @@ export function ChatView() {
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               executionMode === 'plan'
-                ? 'Describe what you want to build or plan...'
-                : 'Enter code change instructions to execute...'
+                ? 'Describe what to plan...'
+                : 'Enter build instructions to execute...'
             }
-            className="flex-1 px-4 py-3 rounded-2xl bg-black/50 border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus:border-[#2997ff] transition"
+            className="flex-1 px-4 py-3 rounded-xl bg-black/60 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 transition font-mono"
           />
           {isProcessing ? (
             <button
               type="button"
               onClick={handleStopProcess}
-              className="p-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold transition shadow-md shrink-0 flex items-center justify-center"
+              className="p-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-medium transition shadow-md shrink-0 flex items-center justify-center"
               title="Stop active agent process"
             >
               <span className="w-3.5 h-3.5 bg-white rounded-sm" />
@@ -370,7 +571,7 @@ export function ChatView() {
             <button
               type="submit"
               disabled={!input.trim()}
-              className="p-3 rounded-2xl bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-40 text-white font-bold transition shadow-md shrink-0"
+              className="p-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium transition shadow-md shrink-0"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
