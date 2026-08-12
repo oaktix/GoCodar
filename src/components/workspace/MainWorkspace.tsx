@@ -16,6 +16,7 @@ import { AuthModal } from '@/components/auth/AuthModal';
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard';
 import { PromptsManager } from '@/components/layout/PromptsManager';
 import { PushNotificationManager } from '@/components/notifications/PushNotificationManager';
+import { PushNotificationSettingsPanel } from '@/components/settings/PushNotificationSettingsPanel';
 
 export function MainWorkspace() {
   const { user, isAuthenticated, isOnboarded, openAuthModal } = useAuth();
@@ -109,6 +110,7 @@ export function MainWorkspace() {
           {activeTab === 'settings' && (
             <div className="p-4 space-y-6">
               <AiProviderSettingsPanel />
+              <PushNotificationSettingsPanel />
               <GitHubConnectPanel />
               <SupabaseCredentialsPanel />
             </div>

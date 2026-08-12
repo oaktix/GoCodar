@@ -56,16 +56,9 @@ export function PushNotificationManager() {
     setShowBanner(false);
   };
 
-  // Already granted — show a tiny non-intrusive status chip only
+  // Already granted — silent background re-attachment, no floating chip
   if (isGranted) {
-    return (
-      <div className="fixed bottom-20 right-4 z-40 md:bottom-6">
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-semibold text-emerald-400">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          Build Alerts Active
-        </div>
-      </div>
-    );
+    return null;
   }
 
   // Not granted and not dismissed — show value-proposition banner
