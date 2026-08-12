@@ -9,9 +9,15 @@ export interface UserProfile {
   avatarUrl?: string;
   githubConnected: boolean;
   githubUsername?: string;
+  githubAccessToken?: string;
+  selectedRepo?: string;
+  selectedBranch?: string;
   aiKeyConnected: boolean;
   aiProvider?: string;
   supabaseConnected: boolean;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  theme?: string;
   planId: 'free' | 'builder' | 'pro' | 'team';
   isOnboarded: boolean;
 }
@@ -27,8 +33,10 @@ interface AuthContextType {
   register: (email: string, fullName: string) => Promise<void>;
   loginWithGitHub: () => void;
   connectGitHub: (username: string) => void;
+  selectRepo: (repo: string, branch?: string) => void;
   connectAiKey: (provider: string, apiKey: string) => void;
   connectSupabase: (url: string, anonKey: string) => void;
+  updateTheme: (theme: string) => void;
   updatePlan: (planId: 'free' | 'builder' | 'pro' | 'team') => void;
   completeOnboarding: () => void;
   logout: () => void;
@@ -97,6 +105,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveUserSession(updated);
   };
 
+  const selectRepo = (repo: string, branch = 'main') => {
+    if (!user) return;
+    const updated = { ...user, selectedRepo: repo, selectedBranch: branch };
+    saveUserSession(updated);
+  };
+
   const connectAiKey = (provider: string, apiKey: string) => {
     if (!user) return;
     const updated = { ...user, aiKeyConnected: true, aiProvider: provider };
@@ -105,7 +119,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const connectSupabase = (url: string, anonKey: string) => {
     if (!user) return;
-    const updated = { ...user, supabaseConnected: true };
+    const updated = { ...user, supabaseConnected: true, supabaseUrl: url, supabaseAnonKey: anonKey };
+    saveUserSession(updated);
+  };
+
+  const updateTheme = (theme: string) => {
+    if (!user) return;
+    const updated = { ...user, theme };
     saveUserSession(updated);
   };
 
@@ -150,8 +170,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         register,
         loginWithGitHub,
         connectGitHub,
+        selectRepo,
         connectAiKey,
         connectSupabase,
+        updateTheme,
         updatePlan,
         completeOnboarding,
         logout,

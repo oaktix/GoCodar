@@ -9,6 +9,7 @@ import { MemoryViewer } from '@/components/memory/MemoryViewer';
 import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
 import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
 import { GitDeployPanel } from '@/components/git/GitDeployPanel';
+import { DeploymentCenterPanel } from '@/components/deploy/DeploymentCenterPanel';
 import { useAuth } from '@/lib/auth/auth-context';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard';
@@ -86,7 +87,7 @@ export function MainWorkspace() {
           {activeTab === 'files' && <MobileEditor />}
           {activeTab === 'memory' && <MemoryViewer />}
           {activeTab === 'git' && <GitDeployPanel />}
-          {activeTab === 'deploy' && <GitDeployPanel />}
+          {activeTab === 'deploy' && <DeploymentCenterPanel />}
           {activeTab === 'settings' && (
             <div className="p-4 space-y-6">
               <SupabaseCredentialsPanel />

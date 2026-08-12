@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 
 interface OnboardingWizardProps {
@@ -8,71 +8,143 @@ interface OnboardingWizardProps {
 }
 
 export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
-  const { user, updatePlan, connectGitHub, connectAiKey, connectSupabase, completeOnboarding } = useAuth();
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const {
+    user,
+    loginWithGitHub,
+    updateTheme,
+    updatePlan,
+    selectRepo,
+    connectAiKey,
+    connectSupabase,
+    completeOnboarding,
+  } = useAuth();
+
+  // Onboarding sequence steps:
+  // Step 1: Connect GitHub (Mandatory Identity)
+  // Step 2: Select Theme
+  // Step 3: Select Workspace Plan
+  // Step 4: Select GitHub Repository
+  // Step 5: Attach AI Provider Key (BYOK)
+  // Step 6: Connect Supabase (Optional)
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(user?.githubConnected ? 2 : 1);
 
   // Form states
-  const [selectedPlan, setSelectedPlan] = useState<'free' | 'builder' | 'pro'>('builder');
-  const [githubUser, setGithubUser] = useState(user?.githubUsername || '');
-  const [aiProvider, setAiProvider] = useState('openrouter');
+  const [selectedTheme, setSelectedTheme] = useState(user?.theme || 'dark-glass');
+  const [selectedPlan, setSelectedPlan] = useState<'free' | 'builder' | 'pro'>(user?.planId === 'team' ? 'pro' : user?.planId || 'builder');
+  
+  // Repositories fetched from GitHub API or typed by user
+  const [userRepos, setUserRepos] = useState<Array<{ id: number; name: string; full_name: string; default_branch: string }>>([]);
+  const [loadingRepos, setLoadingRepos] = useState(false);
+  const [selectedRepo, setSelectedRepoState] = useState(user?.selectedRepo || '');
+  const [selectedBranch, setSelectedBranchState] = useState(user?.selectedBranch || 'main');
+
+  const [aiProvider, setAiProvider] = useState(user?.aiProvider || 'openrouter');
   const [aiKey, setAiKey] = useState('');
-  const [supabaseUrl, setSupabaseUrl] = useState('');
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState('');
+  const [supabaseUrl, setSupabaseUrl] = useState(user?.supabaseUrl || '');
+  const [supabaseAnonKey, setSupabaseAnonKey] = useState(user?.supabaseAnonKey || '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleStep1Plan = () => {
-    updatePlan(selectedPlan);
-    setStep(2);
+  // Fetch real repositories from GitHub if access token exists
+  useEffect(() => {
+    if (user?.githubAccessToken) {
+      setLoadingRepos(true);
+      fetch('https://api.github.com/user/repos?sort=updated&per_page=100', {
+        headers: {
+          Authorization: `Bearer ${user.githubAccessToken}`,
+          Accept: 'application/vnd.github.v3+json',
+        },
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (Array.isArray(data)) {
+            setUserRepos(data);
+            if (data.length > 0 && !selectedRepo) {
+              setSelectedRepoState(data[0].full_name);
+              setSelectedBranchState(data[0].default_branch || 'main');
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoadingRepos(false));
+    }
+  }, [user?.githubAccessToken]);
+
+  const handleStep1GitHub = () => {
+    if (!user?.githubConnected) {
+      loginWithGitHub();
+    } else {
+      setStep(2);
+    }
   };
 
-  const handleStep2GitHub = () => {
-    if (!githubUser.trim()) {
-      setErrorMsg('Please enter your GitHub username or connect your account.');
-      return;
-    }
-    setErrorMsg(null);
-    connectGitHub(githubUser.trim());
+  const handleStep2Theme = () => {
+    updateTheme(selectedTheme);
     setStep(3);
   };
 
-  const handleStep3AiKey = () => {
-    if (!aiKey.trim()) {
-      setErrorMsg('API Key is required to power your AI development agent.');
-      return;
-    }
-    setErrorMsg(null);
-    connectAiKey(aiProvider, aiKey.trim());
+  const handleStep3Plan = () => {
+    updatePlan(selectedPlan);
     setStep(4);
   };
 
-  const handleStep4SupabaseFinish = (skip = false) => {
-    if (!skip && supabaseUrl && supabaseAnonKey) {
+  const handleStep4Repo = () => {
+    if (selectedRepo) {
+      selectRepo(selectedRepo, selectedBranch);
+    }
+    setStep(5);
+  };
+
+  const handleStep5AiKey = () => {
+    if (!aiKey.trim() && !user?.aiKeyConnected) {
+      setErrorMsg('Please attach an AI provider API Key to power your agent.');
+      return;
+    }
+    setErrorMsg(null);
+    if (aiKey.trim()) {
+      connectAiKey(aiProvider, aiKey.trim());
+    }
+    setStep(6);
+  };
+
+  const handleFinish = (skipSupabase = false) => {
+    if (!skipSupabase && supabaseUrl && supabaseAnonKey) {
       connectSupabase(supabaseUrl, supabaseAnonKey);
     }
     completeOnboarding();
     onComplete();
   };
 
+  const themes = [
+    { id: 'dark-glass', name: 'Dark Glassmorphism', preview: 'bg-[#121215] text-[#2997ff]' },
+    { id: 'cyberpunk', name: 'Cyberpunk Neon', preview: 'bg-[#0f0c1b] text-fuchsia-400' },
+    { id: 'minimal-light', name: 'Minimal Snow', preview: 'bg-[#f5f5f7] text-black' },
+    { id: 'midnight-blue', name: 'Midnight Deep Blue', preview: 'bg-[#0b132b] text-cyan-400' },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fade-in font-sans text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-2xl font-sans text-white animate-fade-in">
       <div className="relative w-full max-w-xl p-8 rounded-3xl bg-[#121215] border border-white/15 shadow-2xl space-y-6">
         
-        {/* Step Indicator Header */}
+        {/* Animated Progress Steps Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-4">
           <div className="flex items-center gap-3">
-            <img src="/icon-192.png" alt="GoCodar" className="w-8 h-8 rounded-lg shadow-md" />
+            <img src="/icon-192.png" alt="GoCodar" className="w-8 h-8 rounded-xl shadow-md" />
             <div>
-              <h2 className="text-base font-bold text-white tracking-tight">Setup Your AI Workspace</h2>
-              <p className="text-xs text-white/60">Step {step} of 4</p>
+              <h2 className="text-base font-bold text-white tracking-tight">Onboarding Experience</h2>
+              <p className="text-xs text-white/60">Step {step} of 6</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
-            {[1, 2, 3, 4].map((s) => (
+          <div className="flex items-center gap-1.5">
+            {[1, 2, 3, 4, 5, 6].map((s) => (
               <span
                 key={s}
-                className={`h-2 rounded-full transition-all ${
-                  step === s ? 'w-6 bg-[#2997ff]' : step > s ? 'w-2 bg-emerald-400' : 'w-2 bg-white/20'
+                className={`h-2 rounded-full transition-all duration-300 ${
+                  step === s
+                    ? 'w-6 bg-[#2997ff]'
+                    : step > s
+                    ? 'w-2 bg-emerald-400'
+                    : 'w-2 bg-white/20'
                 }`}
               />
             ))}
@@ -80,7 +152,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
         </div>
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-center gap-2">
+          <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-center gap-2">
             <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
@@ -88,101 +160,65 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
           </div>
         )}
 
-        {/* STEP 1: Select Plan */}
+        {/* STEP 1: Connect GitHub Identity */}
         {step === 1 && (
-          <div className="space-y-5 animate-fade-in">
-            <div className="text-center max-w-md mx-auto">
-              <h3 className="text-xl font-extrabold text-white mb-1">Select Subscription Plan</h3>
-              <p className="text-xs text-white/60">Zero token markups. Pay your AI provider directly.</p>
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center max-w-md mx-auto space-y-1">
+              <h3 className="text-xl font-extrabold text-white">Connect GitHub Identity</h3>
+              <p className="text-xs text-white/60">Your GitHub account is your unique developer identity and source control link.</p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Free */}
-              <button
-                type="button"
-                onClick={() => setSelectedPlan('free')}
-                className={`p-4 rounded-2xl border text-left transition ${
-                  selectedPlan === 'free'
-                    ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10'
-                }`}
-              >
-                <h4 className="text-sm font-bold text-white mb-0.5">Free</h4>
-                <p className="text-[11px] text-white/60 mb-2">Personal projects</p>
-                <p className="text-xl font-extrabold text-white">$0</p>
-              </button>
+            <div className="p-6 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center text-center space-y-4">
+              <div className="p-4 rounded-2xl bg-white/10">
+                <svg className="w-10 h-10 fill-current text-white" viewBox="0 0 24 24">
+                  <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+                </svg>
+              </div>
 
-              {/* Builder */}
-              <button
-                type="button"
-                onClick={() => setSelectedPlan('builder')}
-                className={`p-4 rounded-2xl border text-left transition relative ${
-                  selectedPlan === 'builder'
-                    ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10'
-                }`}
-              >
-                <span className="absolute -top-2.5 right-3 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-[#2997ff] text-white">
-                  Popular
-                </span>
-                <h4 className="text-sm font-bold text-white mb-0.5">Builder</h4>
-                <p className="text-[11px] text-white/60 mb-2">Indie hackers</p>
-                <p className="text-xl font-extrabold text-white">$12<span className="text-xs font-normal text-white/60">/mo</span></p>
-              </button>
-
-              {/* Pro */}
-              <button
-                type="button"
-                onClick={() => setSelectedPlan('pro')}
-                className={`p-4 rounded-2xl border text-left transition ${
-                  selectedPlan === 'pro'
-                    ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10'
-                }`}
-              >
-                <h4 className="text-sm font-bold text-white mb-0.5">Pro</h4>
-                <p className="text-[11px] text-white/60 mb-2">Power users</p>
-                <p className="text-xl font-extrabold text-white">$25<span className="text-xs font-normal text-white/60">/mo</span></p>
-              </button>
+              {user?.githubConnected ? (
+                <div className="space-y-1">
+                  <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Connected as @{user.githubUsername}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-xs text-white/70">Click below to authorize via GitHub OAuth.</p>
+              )}
             </div>
 
             <button
-              onClick={handleStep1Plan}
-              className="w-full py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
+              onClick={handleStep1GitHub}
+              className="w-full py-4 px-6 rounded-2xl font-bold bg-white text-black hover:bg-white/90 active:scale-[0.98] transition flex items-center justify-center gap-3 text-sm shadow-xl"
             >
-              Continue to GitHub Setup &rarr;
+              {user?.githubConnected ? 'Continue to Theme Setup &rarr;' : 'Connect GitHub & Authorize'}
             </button>
           </div>
         )}
 
-        {/* STEP 2: Connect GitHub Account (Mandatory) */}
+        {/* STEP 2: Select Workspace Theme */}
         {step === 2 && (
-          <div className="space-y-5 animate-fade-in">
-            <div className="text-center max-w-md mx-auto">
-              <h3 className="text-xl font-extrabold text-white mb-1">Connect GitHub Account</h3>
-              <p className="text-xs text-white/60">Your GitHub repositories are the single source of truth for your code.</p>
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center max-w-md mx-auto space-y-1">
+              <h3 className="text-xl font-extrabold text-white">Choose Workspace Aesthetic</h3>
+              <p className="text-xs text-white/60">Select your preferred color palette and theme mode.</p>
             </div>
 
-            <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">GitHub Username / Handle</label>
-                <input
-                  type="text"
-                  required
-                  value={githubUser}
-                  onChange={(e) => setGithubUser(e.target.value)}
-                  placeholder="e.g. your-github-handle"
-                  className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-sm text-white focus:outline-none focus:border-[#2997ff] transition"
-                />
-              </div>
-
-              <div className="flex items-center justify-between text-xs pt-1">
-                <span className="text-white/60">OAuth Status:</span>
-                <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  Ready to connect
-                </span>
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              {themes.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSelectedTheme(t.id)}
+                  className={`p-4 rounded-2xl border text-left transition flex flex-col justify-between h-24 ${
+                    selectedTheme === t.id
+                      ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg'
+                      : 'border-white/10 bg-white/5 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="text-xs font-bold">{t.name}</span>
+                  <div className={`w-full h-3 rounded-lg ${t.preview}`} />
+                </button>
+              ))}
             </div>
 
             <div className="flex gap-3">
@@ -193,49 +229,60 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                 Back
               </button>
               <button
-                onClick={handleStep2GitHub}
+                onClick={handleStep2Theme}
                 className="flex-1 py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
               >
-                Connect & Continue &rarr;
+                Continue to Subscription Plan &rarr;
               </button>
             </div>
           </div>
         )}
 
-        {/* STEP 3: Attach AI Provider API Key (Mandatory) */}
+        {/* STEP 3: Select Subscription Plan */}
         {step === 3 && (
-          <div className="space-y-5 animate-fade-in">
-            <div className="text-center max-w-md mx-auto">
-              <h3 className="text-xl font-extrabold text-white mb-1">Attach AI Provider Key (BYOK)</h3>
-              <p className="text-xs text-white/60">Encrypted at rest using AES-256-GCM. Never shared or mark-up billed.</p>
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center max-w-md mx-auto space-y-1">
+              <h3 className="text-xl font-extrabold text-white">Select Workspace Plan</h3>
+              <p className="text-xs text-white/60">Bring your own AI keys. Zero markup token billing.</p>
             </div>
 
-            <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">Select AI Provider</label>
-                <select
-                  value={aiProvider}
-                  onChange={(e) => setAiProvider(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
-                >
-                  <option value="openrouter">OpenRouter (Recommended - Access all models)</option>
-                  <option value="openai">OpenAI (GPT-4o, GPT-4 Turbo)</option>
-                  <option value="anthropic">Anthropic (Claude 3.5 Sonnet)</option>
-                  <option value="gemini">Google Gemini Pro</option>
-                </select>
-              </div>
+            <div className="grid grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedPlan('free')}
+                className={`p-4 rounded-2xl border text-left transition ${
+                  selectedPlan === 'free' ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg' : 'border-white/10 bg-white/5 hover:bg-white/10'
+                }`}
+              >
+                <h4 className="text-xs font-bold">Free</h4>
+                <p className="text-[10px] text-white/60 mb-2">Individual</p>
+                <p className="text-lg font-black">$0</p>
+              </button>
 
-              <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">API Key Secret</label>
-                <input
-                  type="password"
-                  required
-                  value={aiKey}
-                  onChange={(e) => setAiKey(e.target.value)}
-                  placeholder="sk-or-v1-..."
-                  className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-sm text-white font-mono placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPlan('builder')}
+                className={`p-4 rounded-2xl border text-left transition relative ${
+                  selectedPlan === 'builder' ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg' : 'border-white/10 bg-white/5 hover:bg-white/10'
+                }`}
+              >
+                <span className="absolute -top-2 right-2 px-1.5 py-0.5 rounded-full text-[8px] font-bold bg-[#2997ff] text-white">PRO</span>
+                <h4 className="text-xs font-bold">Builder</h4>
+                <p className="text-[10px] text-white/60 mb-2">Indie Hacker</p>
+                <p className="text-lg font-black">$12<span className="text-[10px] font-normal text-white/60">/mo</span></p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedPlan('pro')}
+                className={`p-4 rounded-2xl border text-left transition ${
+                  selectedPlan === 'pro' ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg' : 'border-white/10 bg-white/5 hover:bg-white/10'
+                }`}
+              >
+                <h4 className="text-xs font-bold">Pro</h4>
+                <p className="text-[10px] text-white/60 mb-2">Power User</p>
+                <p className="text-lg font-black">$25<span className="text-[10px] font-normal text-white/60">/mo</span></p>
+              </button>
             </div>
 
             <div className="flex gap-3">
@@ -246,7 +293,121 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                 Back
               </button>
               <button
-                onClick={handleStep3AiKey}
+                onClick={handleStep3Plan}
+                className="flex-1 py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
+              >
+                Continue to GitHub Repositories &rarr;
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 4: Select GitHub Repository to Work On */}
+        {step === 4 && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center max-w-md mx-auto space-y-1">
+              <h3 className="text-xl font-extrabold text-white">Select GitHub Repository</h3>
+              <p className="text-xs text-white/60">Choose which repository to clone and link with your AI agent.</p>
+            </div>
+
+            <div className="space-y-3">
+              {loadingRepos ? (
+                <div className="p-6 text-center text-xs text-white/60 flex items-center justify-center gap-2">
+                  <svg className="w-4 h-4 animate-spin text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  Fetching your GitHub repositories...
+                </div>
+              ) : userRepos.length > 0 ? (
+                <div>
+                  <label className="block text-xs font-medium text-white/70 mb-1.5">Repository</label>
+                  <select
+                    value={selectedRepo}
+                    onChange={(e) => setSelectedRepoState(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+                  >
+                    {userRepos.map((r) => (
+                      <option key={r.id} value={r.full_name}>
+                        {r.full_name} ({r.default_branch || 'main'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-white/70 mb-1.5">Repository (e.g. username/repo)</label>
+                  <input
+                    type="text"
+                    value={selectedRepo}
+                    onChange={(e) => setSelectedRepoState(e.target.value)}
+                    placeholder="e.g. your-username/my-project"
+                    className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setStep(3)}
+                className="py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white text-xs transition"
+              >
+                Back
+              </button>
+              <button
+                onClick={handleStep4Repo}
+                className="flex-1 py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
+              >
+                Continue to AI Provider Setup &rarr;
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 5: Attach AI Provider Key (BYOK) */}
+        {step === 5 && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center max-w-md mx-auto space-y-1">
+              <h3 className="text-xl font-extrabold text-white">Attach AI Provider Key (BYOK)</h3>
+              <p className="text-xs text-white/60">Encrypted at rest using AES-256-GCM. Direct provider billing.</p>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-white/70 mb-1.5">AI Provider</label>
+                <select
+                  value={aiProvider}
+                  onChange={(e) => setAiProvider(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+                >
+                  <option value="openrouter">OpenRouter (Recommended - Access Claude, GPT-4, Gemini)</option>
+                  <option value="openai">OpenAI (GPT-4o, GPT-4 Turbo)</option>
+                  <option value="anthropic">Anthropic (Claude 3.5 Sonnet)</option>
+                  <option value="gemini">Google Gemini Pro</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-white/70 mb-1.5">API Key Secret</label>
+                <input
+                  type="password"
+                  value={aiKey}
+                  onChange={(e) => setAiKey(e.target.value)}
+                  placeholder={user?.aiKeyConnected ? '•••••••• (Attached)' : 'sk-or-v1-...'}
+                  className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-xs text-white font-mono placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setStep(4)}
+                className="py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white text-xs transition"
+              >
+                Back
+              </button>
+              <button
+                onClick={handleStep5AiKey}
                 className="flex-1 py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
               >
                 Save Key & Continue &rarr;
@@ -255,12 +416,12 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
           </div>
         )}
 
-        {/* STEP 4: Optional Supabase Setup */}
-        {step === 4 && (
-          <div className="space-y-5 animate-fade-in">
-            <div className="text-center max-w-md mx-auto">
-              <h3 className="text-xl font-extrabold text-white mb-1">Custom Supabase Project (Optional)</h3>
-              <p className="text-xs text-white/60">Connect your custom Supabase database project, or skip and add later in Settings.</p>
+        {/* STEP 6: Optional Supabase Connection */}
+        {step === 6 && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center max-w-md mx-auto space-y-1">
+              <h3 className="text-xl font-extrabold text-white">Connect Supabase Backend (Optional)</h3>
+              <p className="text-xs text-white/60">Connect your custom Supabase database, or skip to enter the workspace.</p>
             </div>
 
             <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-4">
@@ -289,17 +450,16 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
 
             <div className="flex gap-3">
               <button
-                onClick={() => handleStep4SupabaseFinish(true)}
+                onClick={() => handleFinish(true)}
                 className="py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white text-xs transition"
               >
-                Skip for Now
+                Skip & Open Workspace
               </button>
-
               <button
-                onClick={() => handleStep4SupabaseFinish(false)}
+                onClick={() => handleFinish(false)}
                 className="flex-1 py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
               >
-                Complete Onboarding & Open Workspace &rarr;
+                Complete Onboarding & Start &rarr;
               </button>
             </div>
           </div>
