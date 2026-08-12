@@ -42,12 +42,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
-  // Load session from localStorage on client side
+  // Load session from localStorage or parse OAuth callback payload on client side
   useEffect(() => {
     try {
-      const savedUser = localStorage.getItem('gocodar_session');
-      if (savedUser) {
-        setUser(JSON.parse(savedUser));
+      if (typeof window !== 'undefined') {
+        const urlParams = new URLSearchParams(window.location.search);
+        const ghSessionParam = urlParams.get('gh_session');
+
+        if (ghSessionParam) {
+          try {
+            const decodedUser = JSON.parse(atob(ghSessionParam));
+            saveUserSession(decodedUser);
+            // Clean URL query params
+            window.history.replaceState({}, document.title, window.location.pathname);
+            return;
+          } catch (e) {
+            console.error('Failed to parse OAuth session', e);
+          }
+        }
+
+        const savedUser = localStorage.getItem('gocodar_session');
+        if (savedUser) {
+          setUser(JSON.parse(savedUser));
+        }
       }
     } catch {
       // Ignore storage errors
@@ -68,60 +85,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const openAuthModal = () => setIsAuthModalOpen(true);
   const closeAuthModal = () => setIsAuthModalOpen(false);
 
-  const login = async (email: string) => {
-    const newUser: UserProfile = {
-      id: `usr_${Date.now()}`,
-      email,
-      fullName: email.split('@')[0],
-      githubConnected: false,
-      aiKeyConnected: false,
-      supabaseConnected: false,
-      planId: 'free',
-      isOnboarded: false,
-    };
-    saveUserSession(newUser);
-    setIsAuthModalOpen(false);
-  };
-
-  const register = async (email: string, fullName: string) => {
-    const newUser: UserProfile = {
-      id: `usr_${Date.now()}`,
-      email,
-      fullName,
-      githubConnected: false,
-      aiKeyConnected: false,
-      supabaseConnected: false,
-      planId: 'free',
-      isOnboarded: false,
-    };
-    saveUserSession(newUser);
-    setIsAuthModalOpen(false);
-  };
-
   const loginWithGitHub = () => {
-    const clientId = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID;
-    if (clientId && clientId !== 'mock') {
-      const redirectUri = encodeURIComponent(`${window.location.origin}/api/auth/callback/github`);
-      window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=repo,user`;
-    } else {
-      // In development or when OAuth app ID is not configured, prompt the user for their GitHub handle
-      const userHandle = prompt('Enter your GitHub username to connect:', 'github-user') || 'github-user';
-      const mockGitHubUser: UserProfile = {
-        id: `gh_usr_${Date.now()}`,
-        email: `${userHandle}@users.noreply.github.com`,
-        fullName: userHandle,
-        avatarUrl: `https://github.com/${userHandle}.png`,
-        githubConnected: true,
-        githubUsername: userHandle,
-        aiKeyConnected: true,
-        aiProvider: 'openrouter',
-        supabaseConnected: false,
-        planId: 'free',
-        isOnboarded: true,
-      };
-      saveUserSession(mockGitHubUser);
-      setIsAuthModalOpen(false);
-    }
+    const clientId = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || 'Ov23li9KxBawo446k4i7';
+    const redirectUri = encodeURIComponent(`${window.location.origin}/api/auth/callback/github`);
+    window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=repo,user`;
   };
 
   const connectGitHub = (username: string) => {
