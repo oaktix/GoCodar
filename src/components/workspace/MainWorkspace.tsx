@@ -7,6 +7,7 @@ import { ChatView } from '@/components/agent/ChatView';
 import { MobileEditor } from '@/components/editor/MobileEditor';
 import { MemoryViewer } from '@/components/memory/MemoryViewer';
 import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
+import { AiProviderSettingsPanel } from '@/components/settings/AiProviderSettingsPanel';
 import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
 import { GitDeployPanel } from '@/components/git/GitDeployPanel';
 import { DeploymentCenterPanel } from '@/components/deploy/DeploymentCenterPanel';
@@ -106,8 +107,9 @@ export function MainWorkspace() {
           {activeTab === 'deploy' && <DeploymentCenterPanel />}
           {activeTab === 'settings' && (
             <div className="p-4 space-y-6">
-              <SupabaseCredentialsPanel />
+              <AiProviderSettingsPanel />
               <GitHubConnectPanel />
+              <SupabaseCredentialsPanel />
             </div>
           )}
         </div>
