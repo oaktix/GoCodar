@@ -120,6 +120,9 @@ export function ChatView() {
           provider: user?.aiProvider || 'openrouter',
           model: user?.aiModel || 'anthropic/claude-3.5-sonnet',
           apiKey: aiKey,
+          repo: user?.selectedRepo,
+          branch: user?.selectedBranch || 'main',
+          githubToken: user?.githubAccessToken,
         }),
       });
 
