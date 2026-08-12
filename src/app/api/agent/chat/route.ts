@@ -48,8 +48,9 @@ export async function POST(req: NextRequest) {
 Guidelines:
 1. Provide concise, clean, highly accurate technical responses.
 2. Avoid unnecessary conversational filler, intros, or generic summaries ("Sure! Here is...", "As an AI language model...").
-3. Output exact code snippets in markdown code blocks with proper syntax highlighting.
-4. When planning changes, structure responses into actionable steps.`,
+3. Do NOT use em dashes (—) or exclamation marks. Maintain a calm, neutral, technical tone.
+4. Output exact code snippets in markdown code blocks with proper syntax highlighting.
+5. Structure responses into clear, direct, actionable steps without fluff.`,
     };
 
     const formattedMessages = [systemPrompt, ...messages];
