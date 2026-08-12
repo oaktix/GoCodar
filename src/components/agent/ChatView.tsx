@@ -11,7 +11,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   mode?: 'plan' | 'build';
-  status?: 'queued' | 'thinking' | 'done' | 'error';
+  status?: 'queued' | 'thinking' | 'done' | 'error' | 'stopped';
 }
 
 export function ChatView() {
@@ -43,6 +43,9 @@ export function ChatView() {
   const [executionMode, setExecutionMode] = useState<'plan' | 'build'>('plan');
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  
+  // Process Abort Controller for stopping agent runs in-flight
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Sync messages to localStorage whenever state changes
   useEffect(() => {
@@ -60,6 +63,52 @@ export function ChatView() {
   const handleEnablePush = async () => {
     const success = await subscribeToPushNotifications();
     setPushEnabled(success);
+  };
+
+  // Stop active AI process / stream execution
+  const handleStopProcess = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsProcessing(false);
+
+    const stoppedMsg: ChatMessage = {
+      id: Date.now().toString(),
+      sender: 'agent',
+      content: '⏹️ Process stopped by user.',
+      mode: executionMode,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      status: 'stopped',
+    };
+    setMessages((prev) => [...prev, stoppedMsg]);
+  };
+
+  // Rescind last action / prompt turn
+  const handleRescindAction = () => {
+    if (messages.length <= 1) return;
+
+    // Find last user message to restore to input bar
+    const lastUserMsg = [...messages].reverse().find((m) => m.sender === 'user');
+    if (lastUserMsg) {
+      setInput(lastUserMsg.content.replace(/^\[Mode: (PLAN|BUILD)\]\n/, ''));
+    }
+
+    // Pop the last user & agent message turn
+    setMessages((prev) => {
+      let cutIndex = prev.length;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].sender === 'user') {
+          cutIndex = i;
+          break;
+        }
+      }
+      const updated = prev.slice(0, cutIndex);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('gocodar_chat_messages', JSON.stringify(updated));
+      }
+      return updated.length > 0 ? updated : prev;
+    });
   };
 
   const handleClearHistory = () => {
@@ -95,7 +144,11 @@ export function ChatView() {
     setInput('');
     setIsProcessing(true);
 
-    // Prepare message history for live AI endpoint (sending last 12 turns for full context)
+    // Initialize AbortController
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    // Prepare message history for live AI endpoint
     const history = messages
       .filter((m) => m.sender === 'user' || m.sender === 'agent')
       .slice(-12)
@@ -115,6 +168,7 @@ export function ChatView() {
       const res = await fetch('/api/agent/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           messages: history,
           provider: user?.aiProvider || 'openrouter',
@@ -142,6 +196,10 @@ export function ChatView() {
 
       setMessages((prev) => [...prev, agentMsg]);
     } catch (err: any) {
+      if (err.name === 'AbortError') {
+        // Handled in handleStopProcess
+        return;
+      }
       const errorMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
         sender: 'agent',
@@ -153,6 +211,7 @@ export function ChatView() {
       setMessages((prev) => [...prev, errorMsg]);
     } finally {
       setIsProcessing(false);
+      abortControllerRef.current = null;
     }
   };
 
@@ -191,8 +250,21 @@ export function ChatView() {
           </button>
         </div>
 
-        {/* Live Model Badge & History Action */}
+        {/* Action controls & Model indicator */}
         <div className="flex items-center gap-2">
+          {/* Rescind Last Action button */}
+          <button
+            onClick={handleRescindAction}
+            disabled={messages.length <= 1 || isProcessing}
+            className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white transition flex items-center gap-1.5 text-[11px]"
+            title="Rescind last prompt action and restore prompt"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+            </svg>
+            Rescind
+          </button>
+
           <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/70 text-[11px] font-mono flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
             {user?.aiModel || 'claude-3.5-sonnet'}
@@ -232,6 +304,8 @@ export function ChatView() {
               className={`max-w-[85%] sm:max-w-[75%] p-4 rounded-2xl text-xs leading-relaxed ${
                 m.sender === 'user'
                   ? 'bg-[#2997ff] text-white rounded-br-none shadow-md font-medium'
+                  : m.status === 'stopped'
+                  ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300 rounded-bl-none font-mono'
                   : 'bg-[#1c1c1e] border border-white/10 text-[#f5f5f7] rounded-bl-none shadow-sm whitespace-pre-wrap font-mono'
               }`}
             >
@@ -241,11 +315,22 @@ export function ChatView() {
         ))}
 
         {isProcessing && (
-          <div className="flex items-center gap-2 text-xs text-white/50 p-2 font-mono">
-            <svg className="w-4 h-4 animate-spin text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            <span>AI model processing response...</span>
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/10 text-xs text-white/70 font-mono">
+            <div className="flex items-center gap-2">
+              <svg className="w-4 h-4 animate-spin text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              <span>AI agent processing response...</span>
+            </div>
+
+            {/* Stop Process Button */}
+            <button
+              onClick={handleStopProcess}
+              className="px-3 py-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 text-[11px] font-bold transition flex items-center gap-1.5"
+            >
+              <span className="w-2 h-2 bg-rose-400 rounded-sm" />
+              Stop Process
+            </button>
           </div>
         )}
 
@@ -272,15 +357,26 @@ export function ChatView() {
             }
             className="flex-1 px-4 py-3 rounded-2xl bg-black/50 border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus:border-[#2997ff] transition"
           />
-          <button
-            type="submit"
-            disabled={!input.trim() || isProcessing}
-            className="p-3 rounded-2xl bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-40 text-white font-bold transition shadow-md shrink-0"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-            </svg>
-          </button>
+          {isProcessing ? (
+            <button
+              type="button"
+              onClick={handleStopProcess}
+              className="p-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold transition shadow-md shrink-0 flex items-center justify-center"
+              title="Stop active agent process"
+            >
+              <span className="w-3.5 h-3.5 bg-white rounded-sm" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="p-3 rounded-2xl bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-40 text-white font-bold transition shadow-md shrink-0"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+              </svg>
+            </button>
+          )}
         </form>
       </div>
     </div>
