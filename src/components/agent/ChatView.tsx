@@ -423,7 +423,6 @@ export function ChatView() {
     } finally {
       setIsProcessing(false);
       setActiveToolStatus('');
-      setActivePersona(null);
       abortControllerRef.current = null;
       pendingToolCallsRef.current = {};
       if (typeof window !== 'undefined') {
@@ -553,8 +552,27 @@ export function ChatView() {
                   : 'bg-[#151518] border border-white/10 text-white/90 rounded-bl-none shadow-sm font-mono'
               }`}
             >
+              {/* Active Skill Persona Badge inside message - small indicator */}
+              {m.persona && (
+                <div className="mb-2 flex items-center gap-1.5">
+                  <span className="text-xs px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-mono flex items-center gap-1">
+                    <span className="text-base">{m.persona.icon}</span>
+                    <span className="text-[11px] leading-none">{m.persona.title}</span>
+                  </span>
+                </div>
+              )}
+
               {/* Main Content */}
-              <div className="whitespace-pre-wrap">{m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}</div>
+              <div className="whitespace-pre-wrap">
+                {m.persona && m.status === 'done' ? (
+                  <div>
+                    <span className="text-blue-300 text-xs font-mono mb-1 block">Working as: {m.persona.title}</span>
+                    {m.content}
+                  </div>
+                ) : (
+                  m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')
+                )}
+              </div>
 
               {/* Tool Activity Timeline */}
               {m.tools && m.tools.length > 0 && (
