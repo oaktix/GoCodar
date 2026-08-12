@@ -162,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         isAuthenticated: Boolean(user),
-        isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected),
+        isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected && user?.selectedRepo && user?.aiKeyConnected),
         isAuthModalOpen,
         openAuthModal,
         closeAuthModal,
