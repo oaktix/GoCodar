@@ -3,9 +3,27 @@ export interface AiModelOption {
   name: string;
   category?: string;
   contextWindow?: string;
+  isFree?: boolean;
 }
 
 export const OPENROUTER_MODELS: AiModelOption[] = [
+  // ── FREE MODELS ON OPENROUTER ──────────────────────────────────────────
+  { id: 'google/gemini-2.0-flash-exp:free', name: '⚡ [FREE] Google: Gemini 2.0 Flash Exp', category: 'Free Models', contextWindow: '1M', isFree: true },
+  { id: 'google/gemini-flash-1.5-exp:free', name: '⚡ [FREE] Google: Gemini 1.5 Flash Exp', category: 'Free Models', contextWindow: '1M', isFree: true },
+  { id: 'meta-llama/llama-3.3-70b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.3 70B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'meta-llama/llama-3.1-405b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.1 405B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'meta-llama/llama-3.1-70b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.1 70B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'meta-llama/llama-3.1-8b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.1 8B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'deepseek/deepseek-r1:free', name: '⚡ [FREE] DeepSeek: R1 (Reasoning)', category: 'Free Models', contextWindow: '64k', isFree: true },
+  { id: 'deepseek/deepseek-chat:free', name: '⚡ [FREE] DeepSeek: V3 (Chat)', category: 'Free Models', contextWindow: '64k', isFree: true },
+  { id: 'qwen/qwen-2.5-coder-32b-instruct:free', name: '⚡ [FREE] Qwen: Qwen 2.5 Coder 32B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'qwen/qwen-2.5-72b-instruct:free', name: '⚡ [FREE] Qwen: Qwen 2.5 72B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'mistralai/mistral-7b-instruct:free', name: '⚡ [FREE] Mistral: Mistral 7B Instruct', category: 'Free Models', contextWindow: '32k', isFree: true },
+  { id: 'nvidia/llama-3.1-nemotron-70b-instruct:free', name: '⚡ [FREE] Nvidia: Llama 3.1 Nemotron 70B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'sophosympatheia/rogue-rose-103b-v0.2:free', name: '⚡ [FREE] Rogue Rose 103B', category: 'Free Models', contextWindow: '4k', isFree: true },
+  { id: 'huggingfaceh4/zephyr-7b-beta:free', name: '⚡ [FREE] HuggingFace: Zephyr 7B', category: 'Free Models', contextWindow: '4k', isFree: true },
+
+  // ── PAID / PREMIUM MODELS ─────────────────────────────────────────────
   // Anthropic
   { id: 'anthropic/claude-3.5-sonnet', name: 'Anthropic: Claude 3.5 Sonnet (Recommended)', category: 'Anthropic', contextWindow: '200k' },
   { id: 'anthropic/claude-3-5-haiku', name: 'Anthropic: Claude 3.5 Haiku', category: 'Anthropic', contextWindow: '200k' },
@@ -23,7 +41,6 @@ export const OPENROUTER_MODELS: AiModelOption[] = [
   { id: 'openai/o1-mini', name: 'OpenAI: o1 Mini (Reasoning)', category: 'OpenAI', contextWindow: '128k' },
 
   // Google Gemini
-  { id: 'google/gemini-2.0-flash-exp:free', name: 'Google: Gemini 2.0 Flash (Experimental Free)', category: 'Google', contextWindow: '1M' },
   { id: 'google/gemini-pro-1.5', name: 'Google: Gemini 1.5 Pro', category: 'Google', contextWindow: '2M' },
   { id: 'google/gemini-flash-1.5', name: 'Google: Gemini 1.5 Flash', category: 'Google', contextWindow: '1M' },
   { id: 'google/gemini-flash-1.5-8b', name: 'Google: Gemini 1.5 Flash 8B', category: 'Google', contextWindow: '1M' },
