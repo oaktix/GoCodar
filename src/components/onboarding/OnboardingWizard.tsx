@@ -13,7 +13,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
 
   // Form states
   const [selectedPlan, setSelectedPlan] = useState<'free' | 'builder' | 'pro'>('builder');
-  const [githubUser, setGithubUser] = useState(user?.githubUsername || 'oaktix');
+  const [githubUser, setGithubUser] = useState(user?.githubUsername || '');
   const [aiProvider, setAiProvider] = useState('openrouter');
   const [aiKey, setAiKey] = useState('');
   const [supabaseUrl, setSupabaseUrl] = useState('');
@@ -171,7 +171,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                   required
                   value={githubUser}
                   onChange={(e) => setGithubUser(e.target.value)}
-                  placeholder="e.g. oaktix"
+                  placeholder="e.g. your-github-handle"
                   className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-sm text-white focus:outline-none focus:border-[#2997ff] transition"
                 />
               </div>

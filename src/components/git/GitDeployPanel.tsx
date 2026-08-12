@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useAuth } from '@/lib/auth/auth-context';
 
 interface CommitItem {
   hash: string;
@@ -11,6 +12,7 @@ interface CommitItem {
 }
 
 export function GitDeployPanel() {
+  const { user } = useAuth();
   const [activeSubTab, setActiveSubTab] = useState<'diff' | 'history'>('diff');
   const [isPushing, setIsPushing] = useState(false);
   const [pushStatus, setPushStatus] = useState<string | null>(null);
@@ -74,7 +76,9 @@ export function GitDeployPanel() {
           </div>
           <div>
             <h3 className="text-sm font-bold tracking-tight">Source Control & Deployment</h3>
-            <p className="text-[11px] text-white/60">GitHub Repository: oaktix/GoCodar</p>
+            <p className="text-[11px] text-white/60">
+              {user?.githubConnected ? `GitHub Account: @${user.githubUsername || 'connected'}` : 'No GitHub repository connected'}
+            </p>
           </div>
         </div>
 

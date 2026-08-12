@@ -104,14 +104,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const redirectUri = encodeURIComponent(`${window.location.origin}/api/auth/callback/github`);
       window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=repo,user`;
     } else {
-      // In development or when OAuth app ID is not configured, simulate successful GitHub OAuth sign-in
+      // In development or when OAuth app ID is not configured, prompt the user for their GitHub handle
+      const userHandle = prompt('Enter your GitHub username to connect:', 'github-user') || 'github-user';
       const mockGitHubUser: UserProfile = {
         id: `gh_usr_${Date.now()}`,
-        email: 'oaktix@users.noreply.github.com',
-        fullName: 'oaktix',
-        avatarUrl: 'https://github.com/oaktix.png',
+        email: `${userHandle}@users.noreply.github.com`,
+        fullName: userHandle,
+        avatarUrl: `https://github.com/${userHandle}.png`,
         githubConnected: true,
-        githubUsername: 'oaktix',
+        githubUsername: userHandle,
         aiKeyConnected: true,
         aiProvider: 'openrouter',
         supabaseConnected: false,

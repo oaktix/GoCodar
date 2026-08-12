@@ -78,7 +78,7 @@ export default function AccountPage() {
             <div className="p-4 rounded-2xl bg-black/40 border border-white/5 space-y-1">
               <span className="text-white/50">Connected GitHub</span>
               <p className="font-semibold text-emerald-400 text-sm">
-                {user.githubConnected ? `@${user.githubUsername || 'oaktix'}` : 'Not Connected'}
+                {user.githubConnected ? `@${user.githubUsername || 'connected-user'}` : 'Not Connected'}
               </p>
             </div>
 
