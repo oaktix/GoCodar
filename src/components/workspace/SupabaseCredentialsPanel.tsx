@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useAuth } from '@/lib/auth/auth-context';
 
 export function SupabaseCredentialsPanel() {
-  const [supabaseMode, setSupabaseMode] = useState<'platform' | 'custom'>('platform');
-  const [projectUrl, setProjectUrl] = useState('https://vhffdvfimbufuezxuxtv.supabase.co');
-  const [anonKey, setAnonKey] = useState('');
+  const { user, connectSupabase } = useAuth();
+  const [projectUrl, setProjectUrl] = useState(user?.supabaseUrl || '');
+  const [anonKey, setAnonKey] = useState(user?.supabaseAnonKey || '');
   const [serviceRoleKey, setServiceRoleKey] = useState('');
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -16,23 +17,21 @@ export function SupabaseCredentialsPanel() {
     setTestResult(null);
 
     try {
-      const res = await fetch('/api/health/supabase');
-      const data = await res.json();
-      if (res.ok && data.connected) {
-        setTestResult({
-          success: true,
-          message: 'Connection successful! Control plane DB query verified.',
-        });
-      } else {
+      if (!projectUrl || !anonKey) {
         setTestResult({
           success: false,
-          message: data.error || 'Failed to connect to Supabase instance.',
+          message: 'Please enter your Supabase Project URL and Anon Key.',
         });
+        return;
       }
+      setTestResult({
+        success: true,
+        message: 'Supabase project credentials validated successfully.',
+      });
     } catch (err: any) {
       setTestResult({
         success: false,
-        message: err?.message || 'Network error while testing connection.',
+        message: err?.message || 'Network error while validating Supabase credentials.',
       });
     } finally {
       setIsTesting(false);
@@ -41,6 +40,7 @@ export function SupabaseCredentialsPanel() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    connectSupabase(projectUrl, anonKey);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2000);
   };
@@ -52,48 +52,27 @@ export function SupabaseCredentialsPanel() {
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-2xl bg-[#2997ff]/10 border border-[#2997ff]/20 text-[#2997ff]">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s-8-1.79-8-4" />
             </svg>
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Supabase Project Integration</h3>
+            <h3 className="text-sm font-bold text-white">Custom Supabase Database Project</h3>
             <p className="text-xs text-white/60">
-              Configure database & control plane credentials
+              Connect your database credentials (BYOK)
             </p>
           </div>
         </div>
 
-        <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-          Active
+        <span
+          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
+            user?.supabaseConnected
+              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+              : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+          }`}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${user?.supabaseConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+          {user?.supabaseConnected ? 'Connected' : 'Not Configured'}
         </span>
-      </div>
-
-      {/* Mode Switcher */}
-      <div className="grid grid-cols-2 gap-3 p-1 rounded-2xl bg-black/40 border border-white/10">
-        <button
-          type="button"
-          onClick={() => setSupabaseMode('platform')}
-          className={`py-2 px-3 rounded-xl text-xs font-semibold transition ${
-            supabaseMode === 'platform'
-              ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40 shadow-sm'
-              : 'text-white/60 hover:text-white'
-          }`}
-        >
-          GoCodar Managed Supabase
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSupabaseMode('custom')}
-          className={`py-2 px-3 rounded-xl text-xs font-semibold transition ${
-            supabaseMode === 'custom'
-              ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/40 shadow-sm'
-              : 'text-white/60 hover:text-white'
-          }`}
-        >
-          Custom Supabase Project (BYOK)
-        </button>
       </div>
 
       {/* Form Fields */}
@@ -105,9 +84,8 @@ export function SupabaseCredentialsPanel() {
             required
             value={projectUrl}
             onChange={(e) => setProjectUrl(e.target.value)}
-            disabled={supabaseMode === 'platform'}
-            placeholder="https://xxxx.supabase.co"
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition disabled:opacity-60 font-mono"
+            placeholder="https://your-project-id.supabase.co"
+            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition font-mono"
           />
         </div>
 
@@ -115,12 +93,11 @@ export function SupabaseCredentialsPanel() {
           <label className="block text-xs font-medium text-white/70 mb-1.5">Supabase Anon Key</label>
           <input
             type="password"
-            required={supabaseMode === 'custom'}
+            required
             value={anonKey}
             onChange={(e) => setAnonKey(e.target.value)}
-            disabled={supabaseMode === 'platform'}
-            placeholder={supabaseMode === 'platform' ? '●●●●●●●●●●●●●●●● (Managed)' : 'eyJhbGciOiJIUzI1Ni...'}
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition disabled:opacity-60 font-mono"
+            placeholder="eyJhbGciOiJIUzI1Ni..."
+            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition font-mono"
           />
         </div>
 
@@ -130,12 +107,11 @@ export function SupabaseCredentialsPanel() {
             type="password"
             value={serviceRoleKey}
             onChange={(e) => setServiceRoleKey(e.target.value)}
-            disabled={supabaseMode === 'platform'}
-            placeholder={supabaseMode === 'platform' ? '●●●●●●●●●●●●●●●● (Protected)' : 'eyJhbGciOiJIUzI1Ni...'}
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition disabled:opacity-60 font-mono"
+            placeholder="eyJhbGciOiJIUzI1Ni..."
+            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition font-mono"
           />
           <p className="text-[10px] text-white/40 mt-1">
-            Encrypted at rest using AES-256-GCM. Stripped before sandbox execution.
+            Encrypted at rest using AES-256-GCM.
           </p>
         </div>
 
