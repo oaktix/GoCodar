@@ -295,7 +295,7 @@ export function GitDeployPanel() {
                 <div className="text-4xl opacity-15 font-mono">{'</>'}</div>
                 <p className="text-xs text-white/35 font-medium">No file changes yet</p>
                 <p className="text-[10px] text-white/20 leading-relaxed max-w-48 mx-auto">
-                  Ask the agent to build something — live diffs appear here as each file is committed.
+                  Ask the agent to build something â€” live diffs appear here as each file is committed.
                 </p>
               </div>
             )}
@@ -355,13 +355,13 @@ export function GitDeployPanel() {
                     )}
                     {act.status === 'done' && act.diffs && act.diffs.length > 0 && <DiffViewer diffs={act.diffs} />}
                     {act.status === 'done' && (!act.diffs || act.diffs.length === 0) && (
-                      <div className="px-4 py-4 text-[10px] text-white/30 text-center">File committed — no patch available.</div>
+                      <div className="px-4 py-4 text-[10px] text-white/30 text-center">File committed â€” no patch available.</div>
                     )}
                     {act.status === 'error' && (
                       <div className="px-4 py-4 text-[10px] text-rose-400/70 text-center">Could not fetch diff from GitHub.</div>
                     )}
                     {act.status === 'pending' && (
-                      <div className="px-4 py-4 text-[10px] text-white/30 text-center">No commit SHA — diff unavailable.</div>
+                      <div className="px-4 py-4 text-[10px] text-white/30 text-center">No commit SHA â€” diff unavailable.</div>
                     )}
                   </div>
                 )}
