@@ -14,6 +14,7 @@ export interface UserProfile {
   selectedBranch?: string;
   aiKeyConnected: boolean;
   aiProvider?: string;
+  aiModel?: string;
   supabaseConnected: boolean;
   supabaseUrl?: string;
   supabaseAnonKey?: string;
@@ -34,7 +35,7 @@ interface AuthContextType {
   loginWithGitHub: () => void;
   connectGitHub: (username: string) => void;
   selectRepo: (repo: string, branch?: string) => void;
-  connectAiKey: (provider: string, apiKey: string) => void;
+  connectAiKey: (provider: string, apiKey: string, model?: string) => void;
   connectSupabase: (url: string, anonKey: string) => void;
   updateTheme: (theme: string) => void;
   updatePlan: (planId: 'free' | 'builder' | 'pro' | 'team') => void;
@@ -111,9 +112,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     saveUserSession(updated);
   };
 
-  const connectAiKey = (provider: string, apiKey: string) => {
+  const connectAiKey = (provider: string, apiKey: string, model?: string) => {
     if (!user) return;
-    const updated = { ...user, aiKeyConnected: true, aiProvider: provider };
+    const updated = {
+      ...user,
+      aiKeyConnected: true,
+      aiProvider: provider,
+      aiModel: model || (provider === 'anthropic' ? 'claude-3-5-sonnet' : provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-1.5-pro' : 'anthropic/claude-3.5-sonnet'),
+    };
     saveUserSession(updated);
   };
 

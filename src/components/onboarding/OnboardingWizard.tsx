@@ -39,6 +39,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [selectedBranch, setSelectedBranchState] = useState(user?.selectedBranch || 'main');
 
   const [aiProvider, setAiProvider] = useState(user?.aiProvider || 'openrouter');
+  const [selectedModel, setSelectedModel] = useState(user?.aiModel || 'anthropic/claude-3.5-sonnet');
   const [aiKey, setAiKey] = useState('');
   const [supabaseUrl, setSupabaseUrl] = useState(user?.supabaseUrl || '');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState(user?.supabaseAnonKey || '');
@@ -100,8 +101,8 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
       return;
     }
     setErrorMsg(null);
-    if (aiKey.trim()) {
-      connectAiKey(aiProvider, aiKey.trim());
+    if (aiKey.trim() || user?.aiKeyConnected) {
+      connectAiKey(aiProvider, aiKey.trim() || 'CONNECTED', selectedModel);
     }
     setStep(6);
   };
@@ -384,6 +385,43 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                   <option value="openai">OpenAI (GPT-4o, GPT-4 Turbo)</option>
                   <option value="anthropic">Anthropic (Claude 3.5 Sonnet)</option>
                   <option value="gemini">Google Gemini Pro</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-white/70 mb-1.5">Target AI Model</label>
+                <select
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+                >
+                  {aiProvider === 'openrouter' && (
+                    <>
+                      <option value="anthropic/claude-3.5-sonnet">Claude 3.5 Sonnet (Recommended)</option>
+                      <option value="openai/gpt-4o">OpenAI GPT-4o</option>
+                      <option value="google/gemini-pro-1.5">Google Gemini 1.5 Pro</option>
+                      <option value="deepseek/deepseek-coder">DeepSeek Coder V2</option>
+                    </>
+                  )}
+                  {aiProvider === 'openai' && (
+                    <>
+                      <option value="gpt-4o">GPT-4o</option>
+                      <option value="gpt-4o-mini">GPT-4o Mini</option>
+                      <option value="gpt-4-turbo">GPT-4 Turbo</option>
+                    </>
+                  )}
+                  {aiProvider === 'anthropic' && (
+                    <>
+                      <option value="claude-3-5-sonnet-20240620">Claude 3.5 Sonnet</option>
+                      <option value="claude-3-haiku-20240307">Claude 3 Haiku</option>
+                    </>
+                  )}
+                  {aiProvider === 'gemini' && (
+                    <>
+                      <option value="gemini-1.5-pro-latest">Gemini 1.5 Pro</option>
+                      <option value="gemini-1.5-flash-latest">Gemini 1.5 Flash</option>
+                    </>
+                  )}
                 </select>
               </div>
 
