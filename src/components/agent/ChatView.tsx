@@ -370,9 +370,8 @@ export function ChatView() {
                   };
                 })
               );
-            } else if (event.type === 'done') {
+} else if (event.type === 'done') {
               setActiveToolStatus('');
-              setActivePersona(null);
 
               setMessages((prev) =>
                 prev.map((msg) => {
@@ -382,17 +381,18 @@ export function ChatView() {
                   if (modeToUse === 'plan' && msg.content.includes('1.')) {
                     planSteps = msg.content
                       .split('\n')
-                      .filter((l) => /^\d+\./.test(l.trim()))
+                      .filter((l) => /^\d+\.\s*/.test(l.trim()))
                       .map((l, idx) => ({
                         id: String(idx + 1),
                         description: l.trim().replace(/^\d+\.\s*/, ''),
-                        status: 'pending',
+                        status: 'pending' as const,
                       }));
                   }
 
                   return {
                     ...msg,
                     status: 'done',
+                    ...(activePersona ? { persona: activePersona } : {}),
                     planSteps: planSteps.length > 0 ? planSteps : undefined,
                   };
                 })
@@ -433,6 +433,19 @@ export function ChatView() {
 
   return (
     <div className="flex flex-col h-full bg-[#0a0a0c] text-white font-sans selection:bg-blue-500/30 relative">
+      {/* Global STOP Button - top right corner, always visible when processing */}
+      {isProcessing && (
+        <div className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/40 text-[11px] font-medium">
+          <button
+            onClick={handleStopProcess}
+            className="flex items-center gap-1.5"
+          >
+            <span className="w-2 h-2 bg-rose-400 rounded-sm" />
+            STOP
+          </button>
+        </div>
+      )}
+
       {/* Toast Feedback Notification */}
       {toastText && (
         <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium shadow-xl border border-blue-400/30">
@@ -564,14 +577,7 @@ export function ChatView() {
 
               {/* Main Content */}
               <div className="whitespace-pre-wrap">
-                {m.persona && m.status === 'done' ? (
-                  <div>
-                    <span className="text-blue-300 text-xs font-mono mb-1 block">Working as: {m.persona.title}</span>
-                    {m.content}
-                  </div>
-                ) : (
-                  m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')
-                )}
+                {m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}
               </div>
 
               {/* Tool Activity Timeline */}
@@ -625,7 +631,7 @@ export function ChatView() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    Proceed with Implementation
+                    Proceed
                   </button>
                 </div>
               )}
@@ -702,16 +708,17 @@ export function ChatView() {
             <button
               type="button"
               onClick={handleStopProcess}
-              className="p-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-medium transition shadow-md shrink-0 flex items-center justify-center"
+              className="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-medium transition shadow-md shrink-0 flex items-center gap-1.5"
               title="Stop active agent process"
             >
-              <span className="w-3.5 h-3.5 bg-white rounded-sm" />
+              <span className="w-2 h-2 bg-white rounded-sm" />
+              Stop
             </button>
           ) : (
             <button
               type="submit"
               disabled={!input.trim()}
-              className="p-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium transition shadow-md shrink-0"
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium transition shadow-md shrink-0"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
