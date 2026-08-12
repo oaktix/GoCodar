@@ -31,36 +31,76 @@ export class OpenRouterAdapter implements AIProviderAdapter {
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: request.model,
-        messages: request.messages,
-        temperature: request.temperature ?? 0.7,
-        max_tokens: request.maxTokens,
-      }),
-    });
+    const primaryModel = request.model || 'anthropic/claude-3.5-sonnet';
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`OpenRouter API error (${res.status}): ${errText}`);
+    // Model fallback sequence if primary model has no active endpoints
+    const modelsToTry = [
+      primaryModel,
+      ...(primaryModel.includes(':free')
+        ? [
+            'meta-llama/llama-3.3-70b-instruct:free',
+            'deepseek/deepseek-chat:free',
+            'deepseek/deepseek-r1:free',
+            'qwen/qwen-2.5-coder-32b-instruct:free',
+          ]
+        : []),
+      'anthropic/claude-3.5-sonnet',
+      'openai/gpt-4o-mini',
+      'meta-llama/llama-3.3-70b-instruct',
+    ];
+
+    const uniqueModels = Array.from(new Set(modelsToTry));
+    let lastError = '';
+
+    for (const targetModel of uniqueModels) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://gocodar.dev',
+            'X-Title': 'GoCodar IDE',
+          },
+          body: JSON.stringify({
+            model: targetModel,
+            messages: request.messages,
+            temperature: request.temperature ?? 0.7,
+            max_tokens: request.maxTokens,
+          }),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          return {
+            id: data.id,
+            model: data.model || targetModel,
+            content: data.choices[0]?.message?.content || '',
+            usage: data.usage
+              ? {
+                  promptTokens: data.usage.prompt_tokens,
+                  completionTokens: data.usage.completion_tokens,
+                  totalTokens: data.usage.total_tokens,
+                }
+              : undefined,
+          };
+        }
+
+        const errText = await res.text();
+        lastError = `OpenRouter API error (${res.status}): ${errText}`;
+        // Auth failures (401/403) should abort immediately
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(lastError);
+        }
+      } catch (e: any) {
+        if (e.message.includes('401') || e.message.includes('403')) {
+          throw e;
+        }
+        lastError = e.message;
+      }
     }
 
-    const data = await res.json();
-    return {
-      id: data.id,
-      model: data.model,
-      content: data.choices[0]?.message?.content || '',
-      usage: data.usage ? {
-        promptTokens: data.usage.prompt_tokens,
-        completionTokens: data.usage.completion_tokens,
-        totalTokens: data.usage.total_tokens,
-      } : undefined,
-    };
+    throw new Error(lastError || 'No active model endpoints responded from OpenRouter.');
   }
 
   async *stream(apiKey: string, request: AIRequest): AsyncIterable<AIStreamEvent> {
@@ -69,9 +109,11 @@ export class OpenRouterAdapter implements AIProviderAdapter {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://gocodar.dev',
+        'X-Title': 'GoCodar IDE',
       },
       body: JSON.stringify({
-        model: request.model,
+        model: request.model || 'anthropic/claude-3.5-sonnet',
         messages: request.messages,
         temperature: request.temperature ?? 0.7,
         stream: true,

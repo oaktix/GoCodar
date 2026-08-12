@@ -16,19 +16,42 @@ export interface ChatMessage {
 
 export function ChatView() {
   const { user } = useAuth();
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: '1',
-      sender: 'agent',
-      content: `Connected to **${user?.aiProvider || 'OpenRouter'}** (${user?.aiModel || 'Claude 3.5'}). Ask me to inspect your repo, outline plans, or build features.`,
-      timestamp: 'Just now',
-    },
-  ]);
+  
+  // Persistent Conversation Memory: restore previous chat history on mount
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('gocodar_chat_messages');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return [
+      {
+        id: '1',
+        sender: 'agent',
+        content: `Connected to **${user?.aiProvider || 'OpenRouter'}** (${user?.aiModel || 'Claude 3.5'}). Ask me to inspect your repo, outline plans, or build features.`,
+        timestamp: 'Just now',
+      },
+    ];
+  });
+
   const [input, setInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [executionMode, setExecutionMode] = useState<'plan' | 'build'>('plan');
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  // Sync messages to localStorage whenever state changes
+  useEffect(() => {
+    if (typeof window !== 'undefined' && messages.length > 0) {
+      try {
+        localStorage.setItem('gocodar_chat_messages', JSON.stringify(messages));
+      } catch {}
+    }
+  }, [messages]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -37,6 +60,23 @@ export function ChatView() {
   const handleEnablePush = async () => {
     const success = await subscribeToPushNotifications();
     setPushEnabled(success);
+  };
+
+  const handleClearHistory = () => {
+    if (confirm('Clear chat conversation history?')) {
+      const initMsg: ChatMessage[] = [
+        {
+          id: Date.now().toString(),
+          sender: 'agent',
+          content: `Chat memory reset. Connected to **${user?.aiProvider || 'OpenRouter'}** (${user?.aiModel || 'Claude 3.5'}). What would you like to build next?`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ];
+      setMessages(initMsg);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('gocodar_chat_messages', JSON.stringify(initMsg));
+      }
+    }
   };
 
   const handleSend = async () => {
@@ -55,10 +95,10 @@ export function ChatView() {
     setInput('');
     setIsProcessing(true);
 
-    // Prepare message history for live AI endpoint
+    // Prepare message history for live AI endpoint (sending last 12 turns for full context)
     const history = messages
       .filter((m) => m.sender === 'user' || m.sender === 'agent')
-      .slice(-10)
+      .slice(-12)
       .map((m) => ({
         role: m.sender === 'user' ? 'user' : 'assistant',
         content: m.content,
@@ -148,24 +188,22 @@ export function ChatView() {
           </button>
         </div>
 
-        {/* Live Model Badge */}
+        {/* Live Model Badge & History Action */}
         <div className="flex items-center gap-2">
           <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/70 text-[11px] font-mono flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
             {user?.aiModel || 'claude-3.5-sonnet'}
           </span>
 
-          {!pushEnabled && (
-            <button
-              onClick={handleEnablePush}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 font-medium transition flex items-center gap-1.5"
-            >
-              <svg className="w-3.5 h-3.5 text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 01-6 0v-1m6 0H9" />
-              </svg>
-              Push Alerts
-            </button>
-          )}
+          <button
+            onClick={handleClearHistory}
+            className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 hover:text-rose-400 transition"
+            title="Clear conversation history"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            </svg>
+          </button>
         </div>
       </div>
 
