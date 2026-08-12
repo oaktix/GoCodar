@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  isPushAlreadyGranted,
   subscribeToPushNotifications,
   sendLocalNotification,
 } from '@/lib/notifications/push-service';
@@ -22,13 +21,12 @@ export function PushNotificationSettingsPanel() {
 
   const handleTogglePush = async () => {
     if (permissionState === 'granted') {
-      // Send a test notification to verify
-      sendLocalNotification(
-        'GoCodar Alerts Active',
-        'Push notifications are working! You will receive build & deploy updates here.'
+      await sendLocalNotification(
+        'GoCodar Build Alert (Test)',
+        'Push notifications are working cleanly! You will receive updates for builds, deploys, and agent tasks.'
       );
       setTestSent(true);
-      setTimeout(() => setTestSent(false), 3000);
+      setTimeout(() => setTestSent(false), 4000);
       return;
     }
 
@@ -36,12 +34,14 @@ export function PushNotificationSettingsPanel() {
     const success = await subscribeToPushNotifications();
     setIsSubscribing(false);
 
-    if (success) {
+    if (success || (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted')) {
       setPermissionState('granted');
-      sendLocalNotification(
+      await sendLocalNotification(
         'GoCodar Push Notifications Enabled',
         'You will now get alerts for completed builds, deploys, and agent tasks.'
       );
+      setTestSent(true);
+      setTimeout(() => setTestSent(false), 4000);
     } else {
       if ('Notification' in window) {
         setPermissionState(Notification.permission);
@@ -108,7 +108,7 @@ export function PushNotificationSettingsPanel() {
             <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
-            <span>Test notification sent! Check your system notifications.</span>
+            <span>Test notification triggered. Check system notifications.</span>
           </div>
         )}
 
