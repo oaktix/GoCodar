@@ -4,6 +4,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { subscribeToPushNotifications } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
+import { AIOrchestrator } from '@/lib/orchestrator/orchestrator';
+import { OrchestratorState, OrchestratorTask } from '@/lib/orchestrator/types';
 
 export interface ToolActivity {
   id: string;
@@ -31,6 +33,7 @@ export interface ChatMessage {
   tools?: ToolActivity[];
   planSteps?: PlanStep[];
   planApproved?: boolean;
+  objectiveId?: string;
 }
 
 function cleanOutput(text: string): string {
@@ -77,10 +80,52 @@ export function ChatView() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  // Track in-flight tool calls so we can correlate tool_result events with their args
   const pendingToolCallsRef = useRef<Record<string, { tool: string; args: Record<string, any> }>>({});
+  const orchestratorRef = useRef<AIOrchestrator | null>(null);
+  const [orchestratorState, setOrchestratorState] = useState<OrchestratorState | null>(null);
 
-  // Sync messages to localStorage whenever state changes
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const orch = new AIOrchestrator();
+      orchestratorRef.current = orch;
+      
+      orch.addEventListener((event) => {
+        if (event.type === 'mode_switched') {
+          setExecutionMode(event.payload.to);
+        } else if (event.type === 'task_completed') {
+          const task = event.payload as OrchestratorTask;
+          if (task.type === 'build' && task.status === 'completed') {
+            const allPassed = task.verificationResults?.every(v => v.status === 'passed');
+            if (allPassed || !task.verificationResults) {
+              const nextTask = orch.assignNextTask(task.objectiveId, 'objectives_complete');
+              if (nextTask) {
+                handleSend(nextTask.description, nextTask.type);
+              }
+            }
+          }
+        } else if (event.type === 'verification_complete') {
+          const results = event.payload.results as Array<{ type: string; status: string }>;
+          const failed = results.find(r => r.status === 'failed');
+          if (failed) {
+            orch.assignNextTask(event.payload.taskId.split('_')[1], 'verification_failed');
+          }
+        }
+      });
+
+      const handleOrchestratorEvent = (e: CustomEvent) => {
+        if (e.detail.type === 'mode_switched') {
+          setExecutionMode(e.detail.payload.to);
+        }
+      };
+
+      window.addEventListener('orchestrator:event', handleOrchestratorEvent as EventListener);
+      
+      return () => {
+        window.removeEventListener('orchestrator:event', handleOrchestratorEvent as EventListener);
+      };
+    }
+  }, []);
+
   useEffect(() => {
     if (typeof window !== 'undefined' && messages.length > 0) {
       try {
@@ -425,12 +470,34 @@ export function ChatView() {
     }
   };
 
-  const handleProceedWithPlan = (msg: ChatMessage) => {
+  const handleProceedWithPlan = async (msg: ChatMessage) => {
     setMessages((prev) =>
       prev.map((m) => (m.id === msg.id ? { ...m, planApproved: true } : m))
     );
-    setExecutionMode('build');
-    handleSend(`Proceed with implementation plan:\n${msg.content}`, 'build');
+    
+    if (orchestratorRef.current) {
+      const taskId = await orchestratorRef.current.assignNextTask(msg.objectiveId || 'default', 'user_request');
+      if (taskId) {
+        setExecutionMode('build');
+        handleSend(taskId.description, 'build');
+      }
+    } else {
+      setExecutionMode('build');
+      handleSend(`Proceed with implementation plan:\n${msg.content}`, 'build');
+    }
+  };
+
+  const handleAutoOrchestrate = () => {
+    const userMsg = messages[messages.length - 1];
+    if (!userMsg || userMsg.sender !== 'user') return;
+    
+    if (orchestratorRef.current) {
+      orchestratorRef.current.autoOrchestrate(userMsg.content, {
+        provider: user?.aiProvider || 'openrouter',
+        model: user?.aiModel || 'anthropic/claude-3.5-sonnet',
+        apiKey: retrieveAiKey() || '',
+      }).catch(console.error);
+    }
   };
 
   return (
@@ -458,21 +525,35 @@ export function ChatView() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
             </svg>
             Plan Mode
-          </button>
+</button>
+            <button
+              onClick={handleAutoOrchestrate}
+              disabled={isProcessing}
+              className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
+                isProcessing
+                  ? 'bg-white/5 text-white/30 cursor-not-allowed'
+                  : 'text-white/50 hover:text-white'
+              }`}
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              Auto
+            </button>
 
-          <button
-            onClick={() => setExecutionMode('build')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
-              executionMode === 'build'
-                ? 'bg-emerald-600/30 text-emerald-400 border border-emerald-500/50 shadow-sm'
-                : 'text-white/50 hover:text-white'
-            }`}
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
-            </svg>
-            Build Mode
-          </button>
+            <button
+             onClick={() => setExecutionMode('build')}
+             className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
+               executionMode === 'build'
+                 ? 'bg-emerald-600/30 text-emerald-400 border border-emerald-500/50 shadow-sm'
+                 : 'text-white/50 hover:text-white'
+             }`}
+           >
+             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+             </svg>
+             Build Mode
+           </button>
         </div>
 
         {/* Action controls & Model indicator */}
