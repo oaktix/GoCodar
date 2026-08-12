@@ -1,5 +1,4 @@
 export { OrchestratorDashboard } from './OrchestratorDashboard';
-export { AIOrchestrator, createOrchestrator } from '@/lib/orchestrator/orchestrator';
 export type { 
   OrchestratorObjective, 
   OrchestratorTask, 
