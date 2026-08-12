@@ -588,14 +588,16 @@ export function ChatView() {
               {/* Main Content */}
               <div className="whitespace-pre-wrap">{m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}</div>
 
-              {/* Implementation Plan Proceed Button */}
+              {/* Implementation Plan */}
               {m.planSteps && m.planSteps.length > 0 && !m.planApproved && (
                 <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-2">
                   <div className="text-blue-300 font-sans text-xs font-medium">Implementation Plan Ready</div>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleProceedWithPlan(m);
+                      setExecutionMode('build');
+                      const newRequest = prompt('Enter build instructions:');
+                      if (newRequest) handleSend(newRequest, 'build');
                     }}
                     className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-medium text-xs shadow-lg transition flex items-center justify-center gap-2"
                   >
