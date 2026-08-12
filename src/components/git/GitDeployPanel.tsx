@@ -173,10 +173,10 @@ export function GitDeployPanel() {
     const onFileWritten = (e: Event) => {
       const { path, sha, timestamp } = (e as CustomEvent).detail;
       const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      setActivities((prev) => [{
+setActivities((prev) => [{
         id, path: path || 'unknown path', sha, timestamp: timestamp || Date.now(),
         status: sha ? 'loading' : 'pending', diffs: undefined,
-      }, ...prev].slice(0, 60));
+      } as LiveActivity, ...prev].slice(0, 60));
       setActiveTab('live');
       setExpandedId(id);
       if (sha) setTimeout(() => fetchDiff(sha, id), 600);
