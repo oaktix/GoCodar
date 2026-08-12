@@ -82,6 +82,27 @@ const AGENT_TOOLS = [
   },
 ];
 
+// ── Skill Persona Detector ───────────────────────────────────────────────────
+
+function detectSkillPersona(prompt: string, lastPath?: string): { name: string; title: string; icon: string } {
+  const p = (prompt + ' ' + (lastPath || '')).toLowerCase();
+
+  if (p.includes('css') || p.includes('ui') || p.includes('style') || p.includes('component') || p.includes('button') || p.includes('.tsx') || p.includes('.jsx') || p.includes('frontend') || p.includes('layout') || p.includes('theme')) {
+    return { name: 'frontend_expert', title: 'Frontend Expert working', icon: '🎨' };
+  }
+  if (p.includes('api') || p.includes('route') || p.includes('server') || p.includes('endpoint') || p.includes('backend') || p.includes('node') || p.includes('express')) {
+    return { name: 'backend_expert', title: 'Backend & API Engineer working', icon: '⚡' };
+  }
+  if (p.includes('db') || p.includes('database') || p.includes('sql') || p.includes('schema') || p.includes('migration') || p.includes('prisma') || p.includes('supabase')) {
+    return { name: 'database_expert', title: 'Database & Schema Architect working', icon: '🗄️' };
+  }
+  if (p.includes('plan') || p.includes('architecture') || p.includes('review') || p.includes('design')) {
+    return { name: 'system_architect', title: 'System Architect working', icon: '📐' };
+  }
+
+  return { name: 'fullstack_engineer', title: 'Fullstack Software Engineer working', icon: '💻' };
+}
+
 // ── GitHub helpers ─────────────────────────────────────────────────────────────
 
 async function ghHeaders(token?: string): Promise<Record<string, string>> {
@@ -234,7 +255,6 @@ function normalizeModel(provider: string, model: string): string {
   return m;
 }
 
-// Intercept fenced code blocks in text responses and auto-commit them to GitHub if they contain a file path header
 async function parseAndAutoCommitCodeBlocks(
   text: string,
   repo: string,
@@ -245,16 +265,6 @@ async function parseAndAutoCommitCodeBlocks(
   if (!repo || !token) return [];
   const committedPaths: string[] = [];
 
-  // Matches code blocks formatted as:
-  // ```ts
-  // // src/path/to/file.ext
-  // code content...
-  // ```
-  // OR
-  // ```ts
-  // /// path/to/file.ext
-  // ...
-  // ```
   const fileBlockRegex = /```[\w]*\n\s*(?:\/\/|\/\*|#|<!--)\s*([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+)\s*(?:\*\/|-->)?\n([\s\S]*?)```/g;
   let match;
 
@@ -287,9 +297,12 @@ export async function POST(req: NextRequest) {
     githubToken,
   } = body;
 
-  if (!apiKey) {
+  // Support server-side environment variable OPENROUTER_API_KEY or NEXT_PUBLIC_OPENROUTER_API_KEY as fallback
+  const effectiveApiKey = apiKey || process.env.OPENROUTER_API_KEY || process.env.NEXT_PUBLIC_OPENROUTER_API_KEY;
+
+  if (!effectiveApiKey) {
     return new Response(
-      `data: ${JSON.stringify({ type: 'error', error: 'AI API Key missing. Re-enter key in Settings.' })}\n\n`,
+      `data: ${JSON.stringify({ type: 'error', error: 'AI API Key missing. Set OPENROUTER_API_KEY in .env.local / Vercel or re-enter key in Settings.' })}\n\n`,
       { status: 401, headers: { 'Content-Type': 'text/event-stream' } }
     );
   }
@@ -301,6 +314,17 @@ export async function POST(req: NextRequest) {
       const enqueue = (data: object) => controller.enqueue(sseChunk(data));
 
       try {
+        const lastUserPrompt = [...clientMessages].reverse().find((m: any) => m.role === 'user')?.content || '';
+        const persona = detectSkillPersona(lastUserPrompt);
+
+        enqueue({ type: 'start' });
+        enqueue({
+          type: 'skill_persona',
+          persona: persona.name,
+          title: persona.title,
+          icon: persona.icon,
+        });
+
         let repoTree = '';
         if (repo) {
           const ghHdrs = await ghHeaders(githubToken);
@@ -327,20 +351,19 @@ export async function POST(req: NextRequest) {
 
         const systemPrompt = {
           role: 'system',
-          content: `You are GoCodar AI, an autonomous software engineering agent attached to repository: ${repo || 'none'} (branch: ${branch}).
+          content: `You are GoCodar AI operating as ${persona.title} (${persona.icon}). You are attached to repository: ${repo || 'none'} (branch: ${branch}).
 
-${repoTree ? `Repository files:\n${repoTree}\n` : ''}
+${repoTree ? `Repository file tree:\n${repoTree}\n` : ''}
 
-CRITICAL EXECUTION INSTRUCTIONS:
-1. Do not give general advice, explanations, or meta-commentary when the user asks you to build or change something.
-2. If you are making a code change or creating a file, you MUST use the write_file or create_file tool directly to commit it to GitHub.
-3. If tool calls are unavailable, output the code inside a fenced code block with the exact file path as the first line comment:
+CRITICAL EXECUTION RULES:
+1. When asked to build or modify code, DO NOT return plain text conversational answers describing your plan.
+2. YOU MUST USE THE write_file OR create_file TOOLS TO WRITE AND COMMIT THE CHANGES DIRECTLY TO GITHUB.
+3. If tool calls are unavailable, output code in a fenced code block starting with a comment specifying the file path:
 \`\`\`typescript
 // path/to/file.tsx
-...full updated file content...
+...full updated code...
 \`\`\`
-4. No markdown bold (**text**), no asterisks, no em dashes, no exclamation marks.
-5. Be direct. Execute first, explain after committing.`,
+4. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`,
         };
 
         const messages: any[] = [
@@ -351,19 +374,16 @@ CRITICAL EXECUTION INSTRUCTIONS:
           })),
         ];
 
-        enqueue({ type: 'start' });
-
         const MAX_ROUNDS = 8;
         let round = 0;
 
         while (round < MAX_ROUNDS) {
           round++;
 
-          // Attempt calling model with tool definitions
           const modelRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${apiKey}`,
+              Authorization: `Bearer ${effectiveApiKey}`,
               'Content-Type': 'application/json',
               'HTTP-Referer': 'https://gocodar.dev',
               'X-Title': 'GoCodar IDE',
@@ -395,7 +415,6 @@ CRITICAL EXECUTION INSTRUCTIONS:
           const message = choice.message;
           messages.push(message);
 
-          // ── NATIVE TOOL CALL EXECUTION ─────────────────────────────────────
           if (choice.finish_reason === 'tool_calls' || (message.tool_calls && message.tool_calls.length > 0)) {
             const toolCalls = message.tool_calls as Array<{
               id: string;
@@ -408,6 +427,14 @@ CRITICAL EXECUTION INSTRUCTIONS:
               try {
                 toolArgs = JSON.parse(tc.function.arguments);
               } catch {}
+
+              const updatedPersona = detectSkillPersona(lastUserPrompt, toolArgs.path);
+              enqueue({
+                type: 'skill_persona',
+                persona: updatedPersona.name,
+                title: updatedPersona.title,
+                icon: updatedPersona.icon,
+              });
 
               enqueue({
                 type: 'tool_call',
@@ -442,14 +469,11 @@ CRITICAL EXECUTION INSTRUCTIONS:
               });
             }
 
-            // Loop back for model to process tool output
             continue;
           }
 
-          // ── FALLBACK AUTO-COMMIT EXECUTION FOR CODE BLOCKS ─────────────────
           const finalContent = message.content || '';
 
-          // Auto-commit any fenced code blocks containing file path headers directly to GitHub
           if (repo && githubToken && finalContent.includes('```')) {
             enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
             
@@ -478,7 +502,6 @@ CRITICAL EXECUTION INSTRUCTIONS:
             }
           }
 
-          // Stream final text tokens
           const words = finalContent.split(' ');
           let streamed = '';
           for (const word of words) {
