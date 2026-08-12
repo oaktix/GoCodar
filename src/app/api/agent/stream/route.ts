@@ -233,15 +233,18 @@ function sseChunk(data: object): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
 }
 
-function normalizeModel(provider: string, model: string): string {
-  let m = model || '';
+function normalizeModel(provider: string, model?: string): string {
+  const envModel = process.env.OPENROUTER_MODEL || process.env.NEXT_PUBLIC_OPENROUTER_MODEL;
+  let m = model || envModel || '';
+
   if (provider === 'openrouter') {
-    if (!m || m === 'claude-3.5-sonnet') return 'anthropic/claude-3.5-sonnet';
+    if (!m || m === 'claude-3.5-sonnet') return envModel || 'anthropic/claude-3.5-sonnet';
     if (!m.includes('/')) {
       if (m.startsWith('gpt')) return `openai/${m}`;
       if (m.startsWith('claude')) return `anthropic/${m}`;
       if (m.startsWith('gemini')) return `google/${m}`;
       if (m.startsWith('llama')) return `meta-llama/${m}`;
+      if (m.startsWith('deepseek')) return `deepseek/${m}`;
     }
     return m;
   }
@@ -297,7 +300,6 @@ export async function POST(req: NextRequest) {
     githubToken,
   } = body;
 
-  // Support server-side environment variable OPENROUTER_API_KEY or NEXT_PUBLIC_OPENROUTER_API_KEY as fallback
   const effectiveApiKey = apiKey || process.env.OPENROUTER_API_KEY || process.env.NEXT_PUBLIC_OPENROUTER_API_KEY;
 
   if (!effectiveApiKey) {
