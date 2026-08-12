@@ -77,6 +77,8 @@ export function ChatView() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  // Track in-flight tool calls so we can correlate tool_result events with their args
+  const pendingToolCallsRef = useRef<Record<string, { tool: string; args: Record<string, any> }>>({});
 
   // Sync messages to localStorage whenever state changes
   useEffect(() => {
@@ -196,6 +198,9 @@ export function ChatView() {
     if (!overridePrompt) setInput('');
     setIsProcessing(true);
     setActiveToolStatus('Initializing AI agent...');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: true } }));
+    }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -280,6 +285,13 @@ export function ChatView() {
             } else if (event.type === 'tool_call') {
               const statusText = `Executing ${event.tool}${event.args?.path ? `: ${event.args.path}` : ''}...`;
               setActiveToolStatus(statusText);
+              // Track args so tool_result can correlate them
+              pendingToolCallsRef.current[event.id] = { tool: event.tool, args: event.args || {} };
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('agent:tool_start', {
+                  detail: { tool: event.tool, args: event.args, id: event.id }
+                }));
+              }
 
               setMessages((prev) =>
                 prev.map((msg) => {
@@ -301,6 +313,22 @@ export function ChatView() {
               );
             } else if (event.type === 'tool_result') {
               setActiveToolStatus(`Completed ${event.tool}`);
+              // Dispatch file-written event for write_file / create_file completions
+              const pending = pendingToolCallsRef.current[event.id];
+              if (pending && (pending.tool === 'write_file' || pending.tool === 'create_file')) {
+                const shaMatch = (event.result || '').match(/SHA:\s*([a-f0-9]+)/i);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('agent:file_written', {
+                    detail: {
+                      path: pending.args.path || '',
+                      sha: shaMatch?.[1],
+                      result: event.result,
+                      timestamp: Date.now(),
+                    }
+                  }));
+                }
+              }
+              if (pending) delete pendingToolCallsRef.current[event.id];
 
               setMessages((prev) =>
                 prev.map((msg) => {
@@ -390,6 +418,10 @@ export function ChatView() {
       setActiveToolStatus('');
       setActivePersona(null);
       abortControllerRef.current = null;
+      pendingToolCallsRef.current = {};
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: false } }));
+      }
     }
   };
 
@@ -592,29 +624,42 @@ export function ChatView() {
 
         {/* Live Processing Indicator with Persona Banner */}
         {isProcessing && (
-          <div className="p-3.5 rounded-xl bg-[#151518] border border-white/10 text-xs text-white/80 font-mono flex flex-col gap-2 shadow-md">
-            {activePersona && (
-              <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs font-sans font-medium">
-                <span>{activePersona.icon}</span>
-                <span>{activePersona.title}</span>
-              </div>
-            )}
+          <div className="rounded-2xl bg-[#0d1520] border border-blue-500/20 overflow-hidden shadow-lg">
+            {/* Scanning progress bar */}
+            <div className="h-0.5 bg-white/5 relative overflow-hidden">
+              <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-scan-bar" />
+            </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <svg className="w-4 h-4 animate-spin text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-                <span className="truncate text-blue-300 font-medium">{activeToolStatus || 'AI agent processing...'}</span>
-              </div>
+            <div className="p-3.5 space-y-2.5">
+              {/* Persona badge with bouncing dots */}
+              {activePersona && (
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-blue-600/15 border border-blue-500/25 text-blue-300 text-xs font-sans font-semibold">
+                  <span className="text-base leading-none">{activePersona.icon}</span>
+                  <span>{activePersona.title}</span>
+                  <span className="flex items-center gap-0.5 ml-auto">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                  </span>
+                </div>
+              )}
 
-              <button
-                onClick={handleStopProcess}
-                className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 text-[11px] font-medium transition flex items-center gap-1.5 shrink-0"
-              >
-                <span className="w-2 h-2 bg-rose-400 rounded-sm" />
-                Stop Process
-              </button>
+              {/* Current tool status + stop */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <svg className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span className="truncate text-blue-300/80 text-[11px] font-mono">{activeToolStatus || 'AI agent processing...'}</span>
+                </div>
+                <button
+                  onClick={handleStopProcess}
+                  className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 text-[11px] font-medium transition flex items-center gap-1.5 shrink-0"
+                >
+                  <span className="w-2 h-2 bg-rose-400 rounded-sm" />
+                  Stop
+                </button>
+              </div>
             </div>
           </div>
         )}
