@@ -12,7 +12,6 @@ import { PushNotificationSettingsPanel } from '@/components/settings/PushNotific
 import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
 import { GitDeployPanel } from '@/components/git/GitDeployPanel';
 import { DeploymentCenterPanel } from '@/components/deploy/DeploymentCenterPanel';
-import { OrchestratorDashboard } from '@/components/orchestrator/OrchestratorDashboard';
 import { useAuth } from '@/lib/auth/auth-context';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard';
@@ -133,12 +132,6 @@ export function MainWorkspace() {
           </div>
         </div>
       </main>
-
-      {/* Orchestrator Dashboard */}
-      <OrchestratorDashboard
-        repo={user?.selectedRepo}
-        branch={user?.selectedBranch || 'main'}
-      />
 
       <BottomNav activeTab={activeTab} onTabChange={setActiveTab} />
       
