@@ -553,13 +553,8 @@ export function ChatView() {
                   : 'bg-[#151518] border border-white/10 text-white/90 rounded-bl-none shadow-sm font-mono'
               }`}
             >
-              {/* Active Skill Persona Badge inside message */}
-              {m.persona && (
-                <div className="mb-3 px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-sans font-medium flex items-center gap-2">
-                  <span>{m.persona.icon}</span>
-                  <span>{m.persona.title}</span>
-                </div>
-              )}
+              {/* Main Content */}
+              <div className="whitespace-pre-wrap">{m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}</div>
 
               {/* Tool Activity Timeline */}
               {m.tools && m.tools.length > 0 && (
@@ -594,9 +589,6 @@ export function ChatView() {
                   ))}
                 </div>
               )}
-
-              {/* Main Content */}
-              <div className="whitespace-pre-wrap">{m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}</div>
 
               {/* Implementation Plan */}
               {m.planSteps && m.planSteps.length > 0 && !m.planApproved && (
