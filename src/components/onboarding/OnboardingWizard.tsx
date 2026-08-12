@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
+import { PROVIDER_MODELS_MAP } from '@/lib/ai/models';
 
 interface OnboardingWizardProps {
   onComplete: () => void;
@@ -395,33 +396,11 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                   onChange={(e) => setSelectedModel(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
                 >
-                  {aiProvider === 'openrouter' && (
-                    <>
-                      <option value="anthropic/claude-3.5-sonnet">Claude 3.5 Sonnet (Recommended)</option>
-                      <option value="openai/gpt-4o">OpenAI GPT-4o</option>
-                      <option value="google/gemini-pro-1.5">Google Gemini 1.5 Pro</option>
-                      <option value="deepseek/deepseek-coder">DeepSeek Coder V2</option>
-                    </>
-                  )}
-                  {aiProvider === 'openai' && (
-                    <>
-                      <option value="gpt-4o">GPT-4o</option>
-                      <option value="gpt-4o-mini">GPT-4o Mini</option>
-                      <option value="gpt-4-turbo">GPT-4 Turbo</option>
-                    </>
-                  )}
-                  {aiProvider === 'anthropic' && (
-                    <>
-                      <option value="claude-3-5-sonnet-20240620">Claude 3.5 Sonnet</option>
-                      <option value="claude-3-haiku-20240307">Claude 3 Haiku</option>
-                    </>
-                  )}
-                  {aiProvider === 'gemini' && (
-                    <>
-                      <option value="gemini-1.5-pro-latest">Gemini 1.5 Pro</option>
-                      <option value="gemini-1.5-flash-latest">Gemini 1.5 Flash</option>
-                    </>
-                  )}
+                  {(PROVIDER_MODELS_MAP[aiProvider] || []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} {m.contextWindow ? `(${m.contextWindow})` : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
 

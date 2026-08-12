@@ -2,46 +2,32 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
-
-export const PROVIDER_MODELS: Record<string, Array<{ id: string; name: string; tag?: string }>> = {
-  openrouter: [
-    { id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet (Recommended)', tag: 'Fast & Smart' },
-    { id: 'openai/gpt-4o', name: 'OpenAI GPT-4o', tag: 'Omni' },
-    { id: 'google/gemini-pro-1.5', name: 'Google Gemini 1.5 Pro', tag: '1M Context' },
-    { id: 'deepseek/deepseek-coder', name: 'DeepSeek Coder V2', tag: 'Code Focus' },
-    { id: 'meta-llama/llama-3.1-70b-instruct', name: 'Llama 3.1 70B', tag: 'Open Weight' },
-  ],
-  openai: [
-    { id: 'gpt-4o', name: 'GPT-4o (Flagship)', tag: 'Best' },
-    { id: 'gpt-4o-mini', name: 'GPT-4o Mini', tag: 'Fast & Cheap' },
-    { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', tag: '128k Context' },
-  ],
-  anthropic: [
-    { id: 'claude-3-5-sonnet-20240620', name: 'Claude 3.5 Sonnet', tag: 'Top Coding' },
-    { id: 'claude-3-haiku-20240307', name: 'Claude 3 Haiku', tag: 'Lightweight' },
-    { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', tag: 'Complex Reasoning' },
-  ],
-  gemini: [
-    { id: 'gemini-1.5-pro-latest', name: 'Gemini 1.5 Pro', tag: '1M Context' },
-    { id: 'gemini-1.5-flash-latest', name: 'Gemini 1.5 Flash', tag: 'Ultra Fast' },
-  ],
-};
+import { PROVIDER_MODELS_MAP, AiModelOption } from '@/lib/ai/models';
 
 export function AiProviderSettingsPanel() {
   const { user, connectAiKey } = useAuth();
   const [provider, setProvider] = useState(user?.aiProvider || 'openrouter');
-  const [selectedModel, setSelectedModel] = useState(user?.aiModel || PROVIDER_MODELS['openrouter'][0].id);
+  const [selectedModel, setSelectedModel] = useState(user?.aiModel || PROVIDER_MODELS_MAP['openrouter'][0].id);
+  const [searchFilter, setSearchFilter] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isConnected = Boolean(user?.aiKeyConnected);
+  const availableModels = PROVIDER_MODELS_MAP[provider] || [];
 
-  // Update selected model list when provider changes
+  // Filter models based on search term
+  const filteredModels = availableModels.filter(
+    (m) =>
+      m.name.toLowerCase().includes(searchFilter.toLowerCase()) ||
+      m.id.toLowerCase().includes(searchFilter.toLowerCase()) ||
+      (m.category && m.category.toLowerCase().includes(searchFilter.toLowerCase()))
+  );
+
+  // Reset selected model if invalid for current provider
   useEffect(() => {
-    const available = PROVIDER_MODELS[provider] || [];
-    if (available.length > 0 && !available.some((m) => m.id === selectedModel)) {
-      setSelectedModel(available[0].id);
+    if (availableModels.length > 0 && !availableModels.some((m) => m.id === selectedModel)) {
+      setSelectedModel(availableModels[0].id);
     }
   }, [provider]);
 
@@ -69,9 +55,11 @@ export function AiProviderSettingsPanel() {
             </svg>
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">AI Provider & Model Selection (BYOK)</h3>
+            <h3 className="text-sm font-bold text-white">AI Provider & Complete Model Selector (BYOK)</h3>
             <p className="text-xs text-white/60">
-              {isConnected ? `Active: ${user?.aiProvider || 'OpenRouter'} (${user?.aiModel || 'Claude 3.5'})` : 'No AI Key Configured'}
+              {isConnected
+                ? `Active: ${user?.aiProvider || 'OpenRouter'} (${user?.aiModel || 'Claude 3.5 Sonnet'})`
+                : 'No AI Key Configured'}
             </p>
           </div>
         </div>
@@ -94,33 +82,55 @@ export function AiProviderSettingsPanel() {
           <label className="block text-xs font-medium text-white/70 mb-1.5">AI Provider</label>
           <select
             value={provider}
-            onChange={(e) => setProvider(e.target.value)}
+            onChange={(e) => {
+              setProvider(e.target.value);
+              setSearchFilter('');
+            }}
             className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
           >
-            <option value="openrouter">OpenRouter (Recommended - Access Claude, GPT-4, Gemini)</option>
-            <option value="openai">OpenAI (GPT-4o, GPT-4 Turbo)</option>
-            <option value="anthropic">Anthropic (Claude 3.5 Sonnet)</option>
-            <option value="gemini">Google Gemini Pro</option>
+            <option value="openrouter">OpenRouter (All Catalog: Claude, GPT-4o, Gemini, DeepSeek, Llama 3.3, Qwen, Codestral)</option>
+            <option value="openai">OpenAI (Full Suite: GPT-4o, GPT-4o Mini, o1 Preview, o1 Mini, GPT-4 Turbo)</option>
+            <option value="anthropic">Anthropic (Full Suite: Claude 3.5 Sonnet, 3.5 Haiku, 3 Opus, 3 Haiku)</option>
+            <option value="gemini">Google Gemini (Full Suite: Gemini 2.0 Flash Exp, 1.5 Pro, 1.5 Flash, 1.5 Flash 8B)</option>
           </select>
         </div>
 
-        {/* Model Selection Dropdown */}
+        {/* Model Filter / Search Input */}
         <div>
-          <label className="block text-xs font-medium text-white/70 mb-1.5">Target AI Model</label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="block text-xs font-medium text-white/70">Select Target Model ({filteredModels.length} available)</label>
+            <span className="text-[10px] text-white/40">{availableModels.length} models total</span>
+          </div>
+
+          <div className="relative mb-2">
+            <svg className="w-3.5 h-3.5 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              type="text"
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              placeholder="Search models (e.g. Sonnet, DeepSeek, Llama, o1)..."
+              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-black/40 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition"
+            />
+          </div>
+
           <select
             value={selectedModel}
             onChange={(e) => setSelectedModel(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+            size={Math.min(filteredModels.length, 8)}
+            className="w-full px-3 py-2 rounded-2xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition font-mono space-y-1"
           >
-            {(PROVIDER_MODELS[provider] || []).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} [{m.tag}]
+            {filteredModels.map((m) => (
+              <option key={m.id} value={m.id} className="py-1 px-2 rounded hover:bg-[#2997ff]/20">
+                {m.name} {m.contextWindow ? `(${m.contextWindow})` : ''}
               </option>
             ))}
           </select>
+          <p className="text-[10px] text-white/40 mt-1">Selected ID: <code className="text-[#2997ff] font-mono">{selectedModel}</code></p>
         </div>
 
-        {/* API Key */}
+        {/* API Key Input */}
         <div>
           <label className="block text-xs font-medium text-white/70 mb-1.5">
             API Key Secret {isConnected && <span className="text-white/40 font-normal">(Leave blank to keep current key)</span>}
@@ -149,7 +159,7 @@ export function AiProviderSettingsPanel() {
           type="submit"
           className="w-full py-3 px-4 rounded-2xl text-xs font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition shadow-md"
         >
-          {isConnected ? 'Save Provider & Model Preferences' : 'Save & Attach Key'}
+          {isConnected ? 'Save Model & Provider Preferences' : 'Save & Attach Key'}
         </button>
       </form>
     </div>
