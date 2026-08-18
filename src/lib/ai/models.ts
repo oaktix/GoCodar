@@ -8,54 +8,37 @@ export interface AiModelOption {
 
 export const OPENROUTER_MODELS: AiModelOption[] = [
   // ── FREE MODELS ON OPENROUTER ──────────────────────────────────────────
-  { id: 'meta-llama/llama-3.3-70b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.3 70B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
-  { id: 'deepseek/deepseek-r1:free', name: '⚡ [FREE] DeepSeek: R1 (Reasoning)', category: 'Free Models', contextWindow: '64k', isFree: true },
-  { id: 'deepseek/deepseek-chat:free', name: '⚡ [FREE] DeepSeek: V3 (Chat)', category: 'Free Models', contextWindow: '64k', isFree: true },
-  { id: 'qwen/qwen-2.5-coder-32b-instruct:free', name: '⚡ [FREE] Qwen: Qwen 2.5 Coder 32B', category: 'Free Models', contextWindow: '128k', isFree: true },
-  { id: 'qwen/qwen-2.5-72b-instruct:free', name: '⚡ [FREE] Qwen: Qwen 2.5 72B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
-  { id: 'google/gemini-2.0-flash-exp:free', name: '⚡ [FREE] Google: Gemini 2.0 Flash Exp', category: 'Free Models', contextWindow: '1M', isFree: true },
-  { id: 'google/gemini-flash-1.5-exp:free', name: '⚡ [FREE] Google: Gemini 1.5 Flash Exp', category: 'Free Models', contextWindow: '1M', isFree: true },
-  { id: 'meta-llama/llama-3.1-405b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.1 405B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
-  { id: 'meta-llama/llama-3.1-70b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.1 70B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
-  { id: 'meta-llama/llama-3.1-8b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.1 8B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
-  { id: 'mistralai/mistral-7b-instruct:free', name: '⚡ [FREE] Mistral: Mistral 7B Instruct', category: 'Free Models', contextWindow: '32k', isFree: true },
-  { id: 'nvidia/llama-3.1-nemotron-70b-instruct:free', name: '⚡ [FREE] Nvidia: Llama 3.1 Nemotron 70B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: '⚡ [FREE] Nvidia: Nemotron 3 Ultra 550B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'nvidia/nemotron-3-super-120b-a12b:free', name: '⚡ [FREE] Nvidia: Nemotron 3 Super 120B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'nvidia/nemotron-3-nano-30b-a3b:free', name: '⚡ [FREE] Nvidia: Nemotron 3 Nano 30B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'google/gemma-4-26b-a4b-it:free', name: '⚡ [FREE] Google: Gemma 4 26B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'google/gemma-4-31b-it:free', name: '⚡ [FREE] Google: Gemma 4 31B Instruct', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'openai/gpt-oss-20b:free', name: '⚡ [FREE] OpenAI: GPT-OSS 20B', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'cohere/north-mini-code:free', name: '⚡ [FREE] Cohere: North Mini Code', category: 'Free Models', contextWindow: '128k', isFree: true },
+  { id: 'poolside/laguna-s-2.1:free', name: '⚡ [FREE] Poolside: Laguna S 2.1', category: 'Free Models', contextWindow: '128k', isFree: true },
 
   // ── PAID / PREMIUM MODELS ON OPENROUTER ────────────────────────────────
   // Anthropic
-  { id: 'anthropic/claude-3.5-sonnet', name: 'Anthropic: Claude 3.5 Sonnet (Recommended)', category: 'Anthropic', contextWindow: '200k' },
-  { id: 'anthropic/claude-3.5-haiku', name: 'Anthropic: Claude 3.5 Haiku', category: 'Anthropic', contextWindow: '200k' },
-  { id: 'anthropic/claude-3-opus', name: 'Anthropic: Claude 3 Opus', category: 'Anthropic', contextWindow: '200k' },
-  { id: 'anthropic/claude-3-sonnet', name: 'Anthropic: Claude 3 Sonnet', category: 'Anthropic', contextWindow: '175k' },
-  { id: 'anthropic/claude-3-haiku', name: 'Anthropic: Claude 3 Haiku', category: 'Anthropic', contextWindow: '200k' },
-  
+  { id: 'anthropic/claude-sonnet-4.6', name: 'Anthropic: Claude Sonnet 4.6 (Recommended)', category: 'Anthropic', contextWindow: '1M' },
+  { id: 'anthropic/claude-sonnet-5', name: 'Anthropic: Claude Sonnet 5', category: 'Anthropic', contextWindow: '1M' },
+  { id: 'anthropic/claude-opus-4', name: 'Anthropic: Claude Opus 4', category: 'Anthropic', contextWindow: '200k' },
+  { id: 'anthropic/claude-opus-4.5', name: 'Anthropic: Claude Opus 4.5', category: 'Anthropic', contextWindow: '200k' },
+  { id: 'anthropic/claude-opus-5', name: 'Anthropic: Claude Opus 5', category: 'Anthropic', contextWindow: '1M' },
+
   // OpenAI
   { id: 'openai/gpt-4o', name: 'OpenAI: GPT-4o (Omni)', category: 'OpenAI', contextWindow: '128k' },
   { id: 'openai/gpt-4o-mini', name: 'OpenAI: GPT-4o Mini', category: 'OpenAI', contextWindow: '128k' },
   { id: 'openai/gpt-4-turbo', name: 'OpenAI: GPT-4 Turbo', category: 'OpenAI', contextWindow: '128k' },
-  { id: 'openai/gpt-4', name: 'OpenAI: GPT-4', category: 'OpenAI', contextWindow: '8k' },
   { id: 'openai/gpt-3.5-turbo', name: 'OpenAI: GPT-3.5 Turbo', category: 'OpenAI', contextWindow: '16k' },
-  { id: 'openai/o1-preview', name: 'OpenAI: o1 Preview (Reasoning)', category: 'OpenAI', contextWindow: '128k' },
-  { id: 'openai/o1-mini', name: 'OpenAI: o1 Mini (Reasoning)', category: 'OpenAI', contextWindow: '128k' },
-
-  // Google Gemini
-  { id: 'google/gemini-pro-1.5', name: 'Google: Gemini 1.5 Pro', category: 'Google', contextWindow: '2M' },
-  { id: 'google/gemini-flash-1.5', name: 'Google: Gemini 1.5 Flash', category: 'Google', contextWindow: '1M' },
-  { id: 'google/gemini-2.0-flash-exp', name: 'Google: Gemini 2.0 Flash Exp', category: 'Google', contextWindow: '1M' },
 
   // DeepSeek
   { id: 'deepseek/deepseek-chat', name: 'DeepSeek: DeepSeek V3 (Chat)', category: 'DeepSeek', contextWindow: '64k' },
   { id: 'deepseek/deepseek-r1', name: 'DeepSeek: DeepSeek R1 (Reasoning)', category: 'DeepSeek', contextWindow: '64k' },
 
-  // Meta Llama 3 & 3.3
+  // Meta Llama
   { id: 'meta-llama/llama-3.3-70b-instruct', name: 'Meta: Llama 3.3 70B Instruct', category: 'Meta', contextWindow: '128k' },
-  { id: 'meta-llama/llama-3.1-405b-instruct', name: 'Meta: Llama 3.1 405B Instruct', category: 'Meta', contextWindow: '128k' },
   { id: 'meta-llama/llama-3.1-70b-instruct', name: 'Meta: Llama 3.1 70B Instruct', category: 'Meta', contextWindow: '128k' },
   { id: 'meta-llama/llama-3.1-8b-instruct', name: 'Meta: Llama 3.1 8B Instruct', category: 'Meta', contextWindow: '128k' },
-
-  // Mistral AI
-  { id: 'mistralai/codestral-2501', name: 'Mistral: Codestral 2501 (Coding)', category: 'Mistral', contextWindow: '256k' },
-  { id: 'mistralai/mistral-large-2411', name: 'Mistral: Mistral Large 2', category: 'Mistral', contextWindow: '128k' },
 
   // Qwen (Alibaba)
   { id: 'qwen/qwen-2.5-coder-32b-instruct', name: 'Qwen: Qwen 2.5 Coder 32B Instruct', category: 'Qwen', contextWindow: '128k' },

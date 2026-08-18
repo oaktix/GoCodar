@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { subscribeToPushNotifications } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
+import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
 
 export interface ToolActivity {
   id: string;
@@ -35,12 +36,7 @@ export interface ChatMessage {
 }
 
 function cleanOutput(text: string): string {
-  if (!text) return '';
-  return text
-    .replace(/[\u2014\u2013—–]/g, ', ') // replace em/en dashes with comma
-    .replace(/!/g, '.')                 // replace exclamation marks with period
-    .replace(/\*\*([^*]+)\*\*/g, '$1')   // strip bold Markdown stars
-    .replace(/\*([^*]+)\*/g, '$1');      // strip italic stars
+  return text || '';
 }
 
 export function ChatView() {
@@ -61,7 +57,7 @@ export function ChatView() {
       {
         id: '1',
         sender: 'agent',
-        content: `Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || 'anthropic/claude-3.5-sonnet'}. Ready to read files, search code, and write directly to your repo.`,
+        content: `Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. Ready to read files, search code, and write directly to your repo.`,
         timestamp: 'Just now',
       },
     ];
@@ -178,7 +174,7 @@ export function ChatView() {
         {
           id: Date.now().toString(),
           sender: 'agent',
-          content: `Chat memory reset. Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || 'anthropic/claude-3.5-sonnet'}. What would you like to build?`,
+          content: `Chat memory reset. Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. What would you like to build?`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ];
@@ -247,7 +243,7 @@ export function ChatView() {
         body: JSON.stringify({
           messages: history,
           provider: user?.aiProvider || 'openrouter',
-          model: user?.aiModel || 'anthropic/claude-3.5-sonnet',
+          model: user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
           apiKey: aiKey || '',
           repo: user?.selectedRepo,
           branch: user?.selectedBranch || 'main',
@@ -262,6 +258,7 @@ export function ChatView() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let streamFailed = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -398,7 +395,19 @@ export function ChatView() {
                 })
               );
             } else if (event.type === 'error') {
-              throw new Error(event.error || 'Agent stream error');
+              streamFailed = true;
+              setActiveToolStatus('');
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  return {
+                    ...msg,
+                    content: cleanOutput(event.error || 'Agent stream error'),
+                    status: 'error',
+                  };
+                })
+              );
+              break;
             }
           } catch (e: any) {
             if (e.message && e.message !== 'Unexpected end of JSON input') {
@@ -406,6 +415,7 @@ export function ChatView() {
             }
           }
         }
+        if (streamFailed) break;
       }
     } catch (err: any) {
       if (err.name === 'AbortError') return;
@@ -504,7 +514,7 @@ export function ChatView() {
           <div className="px-3 py-1 rounded-lg bg-white/5 border border-white/10 text-white/80 text-[11px] font-mono flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span className="text-white/40">Model:</span>
-            <span className="font-semibold text-white">{user?.aiModel || 'claude-3.5-sonnet'}</span>
+            <span className="font-semibold text-white">{user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}</span>
           </div>
 
           <button

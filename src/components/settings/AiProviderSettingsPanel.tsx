@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { PROVIDER_MODELS_MAP, OPENROUTER_MODELS, AiModelOption } from '@/lib/ai/models';
+import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
 import { retrieveAiKey } from '@/lib/security/key-store';
 
 export function AiProviderSettingsPanel() {
@@ -15,7 +16,7 @@ export function AiProviderSettingsPanel() {
   const [subProvider, setSubProvider] = useState<string>('all');
 
   // Step 3: Selected Model
-  const [selectedModel, setSelectedModel] = useState(user?.aiModel || 'anthropic/claude-3.5-sonnet');
+  const [selectedModel, setSelectedModel] = useState(user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL);
   const [searchFilter, setSearchFilter] = useState('');
   
   // Dynamic OpenRouter models state
@@ -132,7 +133,7 @@ export function AiProviderSettingsPanel() {
             <h3 className="text-sm font-semibold text-white">3-Step AI Model Catalog (400+ OpenRouter Models)</h3>
             <p className="text-xs text-white/50">
               {isConnected
-                ? `Active: ${user?.aiProvider || 'OpenRouter'} (${user?.aiModel || 'anthropic/claude-3.5-sonnet'})`
+                ? `Active: ${user?.aiProvider || 'OpenRouter'} (${user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL})`
                 : 'No AI Key Configured'}
             </p>
           </div>

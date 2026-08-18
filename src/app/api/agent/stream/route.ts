@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -233,31 +234,6 @@ function sseChunk(data: object): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
 }
 
-function normalizeModel(provider: string, model?: string): string {
-  const envModel = process.env.OPENROUTER_MODEL || process.env.NEXT_PUBLIC_OPENROUTER_MODEL;
-  let m = model || envModel || '';
-
-  if (provider === 'openrouter') {
-    if (!m || m === 'claude-3.5-sonnet') return envModel || 'anthropic/claude-3.5-sonnet';
-    if (!m.includes('/')) {
-      if (m.startsWith('gpt')) return `openai/${m}`;
-      if (m.startsWith('claude')) return `anthropic/${m}`;
-      if (m.startsWith('gemini')) return `google/${m}`;
-      if (m.startsWith('llama')) return `meta-llama/${m}`;
-      if (m.startsWith('deepseek')) return `deepseek/${m}`;
-    }
-    return m;
-  }
-  if (provider === 'openai') return m.replace(/^openai\//, '') || 'gpt-4o';
-  if (provider === 'anthropic') {
-    m = m.replace(/^anthropic\//, '') || 'claude-3-5-sonnet-20241022';
-    if (m === 'claude-3-5-sonnet') return 'claude-3-5-sonnet-20241022';
-    return m;
-  }
-  if (provider === 'gemini') return m.replace(/^google\//, '') || 'gemini-1.5-pro-latest';
-  return m;
-}
-
 async function parseAndAutoCommitCodeBlocks(
   text: string,
   repo: string,
@@ -309,7 +285,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const normalizedModel = normalizeModel(provider, model);
+  const normalizedModel = resolveModel(provider, model);
+  const isOpenAiCompat = isOpenAICompatible(provider);
+  const anthropicTools = AGENT_TOOLS.map((t: any) => ({
+    name: t.function.name,
+    description: t.function.description,
+    input_schema: t.function.parameters,
+  }));
 
   const readable = new ReadableStream({
     async start(controller) {
@@ -368,13 +350,18 @@ CRITICAL EXECUTION RULES:
 4. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`,
         };
 
-        const messages: any[] = [
-          systemPrompt,
-          ...clientMessages.map((m: any) => ({
-            role: m.role,
-            content: m.content,
-          })),
-        ];
+        const messages: any[] = isOpenAiCompat
+          ? [
+              systemPrompt,
+              ...clientMessages.map((m: any) => ({
+                role: m.role,
+                content: m.content,
+              })),
+            ]
+          : clientMessages.map((m: any) => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: m.content,
+            }));
 
         const MAX_ROUNDS = 8;
         let round = 0;
@@ -382,23 +369,49 @@ CRITICAL EXECUTION RULES:
         while (round < MAX_ROUNDS) {
           round++;
 
-          const modelRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-            method: 'POST',
-            headers: {
+          let modelRes: Response;
+          if (isOpenAiCompat) {
+            const headers: Record<string, string> = {
               Authorization: `Bearer ${effectiveApiKey}`,
               'Content-Type': 'application/json',
-              'HTTP-Referer': 'https://gocodar.dev',
-              'X-Title': 'GoCodar IDE',
-            },
-            body: JSON.stringify({
-              model: normalizedModel,
-              messages,
-              tools: AGENT_TOOLS,
-              tool_choice: 'auto',
-              temperature: 0.1,
-              max_tokens: 4096,
-            }),
-          });
+            };
+            if (provider === 'openrouter') {
+              headers['HTTP-Referer'] = 'https://gocodar.dev';
+              headers['X-Title'] = 'GoCodar IDE';
+            }
+            modelRes = await fetch(
+              OPENAI_COMPATIBLE_ENDPOINTS[provider] || OPENAI_COMPATIBLE_ENDPOINTS.openrouter,
+              {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  model: normalizedModel,
+                  messages,
+                  tools: AGENT_TOOLS,
+                  tool_choice: 'auto',
+                  temperature: 0.1,
+                  max_tokens: 4096,
+                }),
+              }
+            );
+          } else {
+            modelRes = await fetch('https://api.anthropic.com/v1/messages', {
+              method: 'POST',
+              headers: {
+                'x-api-key': effectiveApiKey,
+                'anthropic-version': '2023-06-01',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                model: normalizedModel,
+                max_tokens: 4096,
+                system: systemPrompt.content,
+                messages,
+                tools: anthropicTools,
+                temperature: 0.1,
+              }),
+            });
+          }
 
           if (!modelRes.ok) {
             const errText = await modelRes.text();
@@ -407,28 +420,68 @@ CRITICAL EXECUTION RULES:
           }
 
           const modelData = await modelRes.json();
-          const choice = modelData.choices?.[0];
 
-          if (!choice) {
-            enqueue({ type: 'error', error: 'No response choice returned from AI model.' });
-            break;
+          let turnContent = '';
+          let toolCalls: Array<{ id: string; name: string; args: Record<string, string> }> = [];
+          let hasToolCalls = false;
+
+          if (isOpenAiCompat) {
+            const choice = modelData.choices?.[0];
+            if (!choice) {
+              enqueue({ type: 'error', error: 'No response choice returned from AI model.' });
+              break;
+            }
+            const message = choice.message as {
+              content?: string;
+              tool_calls?: Array<{
+                id: string;
+                function: { name: string; arguments: string };
+              }>;
+            };
+            messages.push(message);
+            turnContent = message.content || '';
+            toolCalls = (message.tool_calls || []).map((tc) => {
+              let args: Record<string, string> = {};
+              try {
+                args = JSON.parse(tc.function.arguments);
+              } catch {}
+              return { id: tc.id, name: tc.function.name, args };
+            });
+            hasToolCalls = choice.finish_reason === 'tool_calls' || toolCalls.length > 0;
+          } else {
+            if (!modelData.content) {
+              enqueue({ type: 'error', error: 'No response content returned from AI model.' });
+              break;
+            }
+            interface AnthropicContentBlock {
+              type: string;
+              text?: string;
+              id?: string;
+              name?: string;
+              input?: unknown;
+            }
+            const blocks = modelData.content as AnthropicContentBlock[];
+            messages.push({ role: 'assistant', content: modelData.content });
+            turnContent = blocks
+              .filter((b) => b.type === 'text')
+              .map((b) => b.text || '')
+              .join('');
+            toolCalls = blocks
+              .filter((b) => b.type === 'tool_use')
+              .map((b) => {
+                let args: Record<string, string> = {};
+                try {
+                  args = typeof b.input === 'string' ? JSON.parse(b.input) : (b.input as Record<string, string>) || {};
+                } catch {}
+                return { id: b.id || '', name: b.name || '', args };
+              });
+            hasToolCalls = toolCalls.length > 0;
           }
 
-          const message = choice.message;
-          messages.push(message);
-
-          if (choice.finish_reason === 'tool_calls' || (message.tool_calls && message.tool_calls.length > 0)) {
-            const toolCalls = message.tool_calls as Array<{
-              id: string;
-              function: { name: string; arguments: string };
-            }>;
-
+          if (hasToolCalls) {
             for (const tc of toolCalls) {
-              const toolName = tc.function.name;
-              let toolArgs: Record<string, string> = {};
-              try {
-                toolArgs = JSON.parse(tc.function.arguments);
-              } catch {}
+              const toolName = tc.name;
+              const toolArgs = tc.args || {};
 
               const updatedPersona = detectSkillPersona(lastUserPrompt, toolArgs.path);
               enqueue({
@@ -454,27 +507,34 @@ CRITICAL EXECUTION RULES:
                   id: tc.id,
                   result: toolResult,
                 });
-              } catch (err: any) {
-                toolResult = `Error: ${err.message}`;
+              } catch (err) {
+                toolResult = `Error: ${(err as Error).message || err}`;
                 enqueue({
                   type: 'tool_error',
                   tool: toolName,
                   id: tc.id,
-                  error: err.message,
+                  error: (err as Error).message || String(err),
                 });
               }
 
-              messages.push({
-                role: 'tool',
-                tool_call_id: tc.id,
-                content: toolResult,
-              });
+              if (isOpenAiCompat) {
+                messages.push({
+                  role: 'tool',
+                  tool_call_id: tc.id,
+                  content: toolResult,
+                });
+              } else {
+                messages.push({
+                  role: 'user',
+                  content: [{ type: 'tool_result', tool_use_id: tc.id, content: toolResult }],
+                });
+              }
             }
 
             continue;
           }
 
-          const finalContent = message.content || '';
+          const finalContent = turnContent;
 
           if (repo && githubToken && finalContent.includes('```')) {
             enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });

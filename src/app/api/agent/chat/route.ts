@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAIProviderAdapter } from '@/lib/ai/factory';
+import { resolveModel } from '@/lib/ai/defaults';
 
 export async function POST(req: NextRequest) {
   try {
@@ -28,26 +29,7 @@ export async function POST(req: NextRequest) {
     const adapter = getAIProviderAdapter(provider);
 
     // Normalize model ID per provider to avoid vendor slug mismatches
-    let normalizedModel = model || '';
-    if (provider === 'openrouter') {
-      if (!normalizedModel || normalizedModel === 'claude-3.5-sonnet' || normalizedModel === 'claude-3-5-sonnet') {
-        normalizedModel = 'anthropic/claude-3.5-sonnet';
-      } else if (!normalizedModel.includes('/')) {
-        if (normalizedModel.startsWith('gpt')) normalizedModel = `openai/${normalizedModel}`;
-        else if (normalizedModel.startsWith('claude')) normalizedModel = `anthropic/${normalizedModel}`;
-        else if (normalizedModel.startsWith('gemini')) normalizedModel = `google/${normalizedModel}`;
-        else if (normalizedModel.startsWith('llama')) normalizedModel = `meta-llama/${normalizedModel}`;
-        else if (normalizedModel.startsWith('deepseek')) normalizedModel = `deepseek/${normalizedModel}`;
-        else if (normalizedModel.startsWith('qwen')) normalizedModel = `qwen/${normalizedModel}`;
-      }
-    } else if (provider === 'openai') {
-      normalizedModel = normalizedModel.replace(/^openai\//, '') || 'gpt-4o';
-    } else if (provider === 'anthropic') {
-      normalizedModel = normalizedModel.replace(/^anthropic\//, '') || 'claude-3-5-sonnet-20241022';
-      if (normalizedModel === 'claude-3-5-sonnet') normalizedModel = 'claude-3-5-sonnet-20241022';
-    } else if (provider === 'gemini') {
-      normalizedModel = normalizedModel.replace(/^google\//, '') || 'gemini-1.5-pro-latest';
-    }
+    const normalizedModel = resolveModel(provider, model);
 
     // Build live repository context from connected GitHub repository
     let repoContext = '';

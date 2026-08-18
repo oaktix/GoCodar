@@ -1,4 +1,5 @@
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
+import { DEFAULT_SERVER_OPENROUTER_MODEL } from '../defaults';
 
 export class OpenRouterAdapter implements AIProviderAdapter {
   async validateCredential(apiKey: string): Promise<boolean> {
@@ -31,20 +32,19 @@ export class OpenRouterAdapter implements AIProviderAdapter {
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {
-    const primaryModel = request.model || 'anthropic/claude-3.5-sonnet';
+    const primaryModel = request.model || DEFAULT_SERVER_OPENROUTER_MODEL;
 
     // Model fallback sequence if primary model has no active endpoints
     const modelsToTry = [
       primaryModel,
       ...(primaryModel.includes(':free')
         ? [
-            'meta-llama/llama-3.3-70b-instruct:free',
-            'deepseek/deepseek-chat:free',
-            'deepseek/deepseek-r1:free',
-            'qwen/qwen-2.5-coder-32b-instruct:free',
+            'nvidia/nemotron-3-ultra-550b-a55b:free',
+            'openai/gpt-oss-20b:free',
+            'google/gemma-4-26b-a4b-it:free',
           ]
         : []),
-      'anthropic/claude-3.5-sonnet',
+      'anthropic/claude-sonnet-4.6',
       'openai/gpt-4o-mini',
       'meta-llama/llama-3.3-70b-instruct',
     ];
@@ -113,7 +113,7 @@ export class OpenRouterAdapter implements AIProviderAdapter {
         'X-Title': 'GoCodar IDE',
       },
       body: JSON.stringify({
-        model: request.model || 'anthropic/claude-3.5-sonnet',
+        model: request.model || DEFAULT_SERVER_OPENROUTER_MODEL,
         messages: request.messages,
         temperature: request.temperature ?? 0.7,
         stream: true,

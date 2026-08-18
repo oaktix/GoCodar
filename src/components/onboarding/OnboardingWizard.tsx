@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { PROVIDER_MODELS_MAP } from '@/lib/ai/models';
+import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { ThemePreset, PRESET_COLORS } from '@/lib/theme/context';
 
 interface OnboardingWizardProps {
   onComplete: () => void;
@@ -30,7 +32,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(user?.githubConnected ? 2 : 1);
 
   // Form states
-  const [selectedTheme, setSelectedTheme] = useState(user?.theme || 'dark-glass');
+  const [selectedTheme, setSelectedTheme] = useState<ThemePreset>(user?.theme as ThemePreset || 'OCEAN');
   const [selectedPlan, setSelectedPlan] = useState<'free' | 'builder' | 'pro'>(user?.planId === 'team' ? 'pro' : user?.planId || 'builder');
   
   // Repositories fetched from GitHub API or typed by user
@@ -40,7 +42,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [selectedBranch, setSelectedBranchState] = useState(user?.selectedBranch || 'main');
 
   const [aiProvider, setAiProvider] = useState(user?.aiProvider || 'openrouter');
-  const [selectedModel, setSelectedModel] = useState(user?.aiModel || 'anthropic/claude-3.5-sonnet');
+  const [selectedModel, setSelectedModel] = useState(user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL);
   const [aiKey, setAiKey] = useState('');
   const [supabaseUrl, setSupabaseUrl] = useState(user?.supabaseUrl || '');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState(user?.supabaseAnonKey || '');
@@ -115,12 +117,12 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
     onComplete();
   };
 
-  const themes = [
-    { id: 'dark-glass', name: 'Dark Glassmorphism', preview: 'bg-[#121215] text-[#2997ff]' },
-    { id: 'cyberpunk', name: 'Cyberpunk Neon', preview: 'bg-[#0f0c1b] text-fuchsia-400' },
-    { id: 'minimal-light', name: 'Minimal Snow', preview: 'bg-[#f5f5f7] text-black' },
-    { id: 'midnight-blue', name: 'Midnight Deep Blue', preview: 'bg-[#0b132b] text-cyan-400' },
-  ];
+  const themeNames: Record<ThemePreset, string> = {
+    OCEAN: 'Ocean Wave',
+    EMBER: 'Ember Glow',
+    FOREST: 'Forest Emerald',
+    TEAL: 'Teal Abyss',
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-2xl font-sans text-white animate-fade-in">
@@ -205,19 +207,22 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              {themes.map((t) => (
+              {(Object.keys(themeNames) as ThemePreset[]).map((t) => (
                 <button
-                  key={t.id}
+                  key={t}
                   type="button"
-                  onClick={() => setSelectedTheme(t.id)}
+                  onClick={() => setSelectedTheme(t)}
                   className={`p-4 rounded-2xl border text-left transition flex flex-col justify-between h-24 ${
-                    selectedTheme === t.id
+                    selectedTheme === t
                       ? 'border-[#2997ff] bg-[#2997ff]/10 shadow-lg'
                       : 'border-white/10 bg-white/5 hover:bg-white/10'
                   }`}
                 >
-                  <span className="text-xs font-bold">{t.name}</span>
-                  <div className={`w-full h-3 rounded-lg ${t.preview}`} />
+                  <span className="text-xs font-bold">{themeNames[t]}</span>
+                  <div
+                    className="w-full h-3 rounded-lg"
+                    style={{ backgroundColor: PRESET_COLORS[t].primary }}
+                  />
                 </button>
               ))}
             </div>

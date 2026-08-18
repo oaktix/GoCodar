@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { storeAiKey, clearAiKey } from '@/lib/security/key-store';
+import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
 
 export interface UserProfile {
   id: string;
@@ -121,7 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ...user,
       aiKeyConnected: true,
       aiProvider: provider,
-      aiModel: model || (provider === 'anthropic' ? 'claude-3-5-sonnet' : provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-1.5-pro' : 'anthropic/claude-3.5-sonnet'),
+      aiModel: model || (provider === 'anthropic' ? 'claude-3-5-sonnet-20241022' : provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-1.5-pro-latest' : DEFAULT_CLIENT_OPENROUTER_MODEL),
     };
     saveUserSession(updated);
   };

@@ -15,7 +15,7 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-const PRESET_COLORS: Record<ThemePreset, { primary: string; hover: string; lightBg: string; darkBg: string }> = {
+export const PRESET_COLORS: Record<ThemePreset, { primary: string; hover: string; lightBg: string; darkBg: string }> = {
   OCEAN: { primary: '#2997ff', hover: '#0077ed', lightBg: '#e0f2fe', darkBg: '#1e3a8a20' },
   EMBER: { primary: '#f59e0b', hover: '#d97706', lightBg: '#fef3c7', darkBg: '#78350f20' },
   FOREST: { primary: '#10b981', hover: '#059669', lightBg: '#d1fae5', darkBg: '#064e3b20' },
