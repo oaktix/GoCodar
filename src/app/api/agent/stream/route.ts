@@ -234,6 +234,104 @@ function sseChunk(data: object): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+// ── Orchestrator protocol parsers ───────────────────────────────────────────────
+// The Orchestrator AI replies with exactly one prefixed line:
+//   PLAN: task1 | task2 | task3
+//   TASK: <single next task>
+//   DONE: <summary>
+
+function extractTaskList(text: string): string[] {
+  const jsonMatch = text.match(/\[\s*"[^"]*"(?:\s*,\s*"[^"]*")*\s*\]/);
+  if (jsonMatch) {
+    try {
+      const arr = JSON.parse(jsonMatch[0]);
+      if (Array.isArray(arr)) return arr.map((t) => String(t).trim()).filter(Boolean).slice(0, 6);
+    } catch {}
+  }
+  if (text.includes('|')) {
+    const parts = text
+      .split('|')
+      .map((s) => s.trim().replace(/^[-*\d.)\s]+/, ''))
+      .filter(Boolean);
+    if (parts.length) return parts.slice(0, 6);
+  }
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^(?:[-*]|\d+[.)]|TASK\b)/i.test(l))
+    .map((l) => l.replace(/^(?:TASK\s*\d*\s*[:)>\-]\s*|[-*]\s*|\d+[.)]\s*)/i, '').trim())
+    .filter(Boolean);
+  if (lines.length) return lines.slice(0, 6);
+  const body = text.replace(/^PLAN\s*[:=]\s*/i, '').trim();
+  if (body) return [body];
+  return [];
+}
+
+function parseOrchestratorDecision(text: string): { type: 'plan' | 'task' | 'done' | 'unknown'; value?: string; tasks?: string[] } {
+  const t = text.trim();
+  const firstLine = t.split('\n')[0].trim();
+
+  if (/^DONE\b/i.test(firstLine) || /\bNO MORE TASKS\b/i.test(t)) {
+    return { type: 'done', value: t.replace(/^DONE\s*[:=-]?\s*/i, '').trim() };
+  }
+  if (/^PLAN\b/i.test(firstLine)) {
+    const body = t.replace(/^PLAN\s*[:=]\s*/i, '');
+    return { type: 'plan', tasks: extractTaskList(body) };
+  }
+  if (/^TASK\b/i.test(firstLine)) {
+    return { type: 'task', value: t.replace(/^TASK\s*[:)>\-=]\s*/i, '').trim() };
+  }
+  const taskMatch = t.match(/(?:NEXT\s*)?TASK\s*\d*\s*[:)>\-]\s*([^\n]+)/i);
+  if (taskMatch) return { type: 'task', value: taskMatch[1].trim() };
+  const tasks = extractTaskList(t);
+  if (tasks.length) return { type: 'plan', tasks };
+  return { type: 'unknown', value: t };
+}
+
+// Auto-read high-value files server-side so models that can't call tools still get
+// real repository context before doing the work. Mirrors "agent reads context first".
+async function loadAutoContext(repo: string, branch: string, token: string | undefined, treePaths: string[]): Promise<string> {
+  const priority = (path: string): number => {
+    const base = path.split('/').pop()?.toLowerCase() || '';
+    if (/^readme(\.[a-z0-9]+)?$/.test(base)) return 100;
+    if (/^package\.json$/.test(base)) return 90;
+    if (/^\.env\.(example|sample)$/.test(base)) return 85;
+    if (/^(next|vite|astro|nuxt)\.config\.[cm]?[jt]s$/.test(base)) return 80;
+    if (/^tsconfig\.json$|^jsconfig\.json$|^pyproject\.toml$|^go\.mod$/.test(base)) return 75;
+    if (/\.(tsx?|jsx?|py|go|rs|vue|svelte)$/.test(base)) return 60;
+    if (/\.(css|scss|json|ya?ml|toml|md)$/.test(base)) return 40;
+    return 10;
+  };
+
+  const candidates = treePaths
+    .filter(
+      (p) =>
+        p &&
+        !p.includes('node_modules') &&
+        !p.includes('.next') &&
+        !p.includes('dist') &&
+        !p.includes('build') &&
+        !p.includes('package-lock') &&
+        !p.includes('pnpm-lock') &&
+        !p.includes('yarn.lock') &&
+        !p.includes('.lock')
+    )
+    .sort((a, b) => priority(b) - priority(a))
+    .slice(0, 10);
+
+  const parts: string[] = [];
+  for (const path of candidates) {
+    try {
+      const text = await readFile(repo, path, branch, token);
+      if (!text) continue;
+      const truncated = text.length > 2500 ? text.slice(0, 2500) + '\n... [truncated]' : text;
+      parts.push(`--- ${path} ---\n${truncated}`);
+    } catch {}
+    if (parts.join('\n').length > 15000) break;
+  }
+  return parts.join('\n\n');
+}
+
 async function parseAndAutoCommitCodeBlocks(
   text: string,
   repo: string,
@@ -333,93 +431,191 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const systemPrompt = {
-          role: 'system',
-          content: `You are GoCodar AI operating as ${persona.title} (${persona.icon}). You are attached to repository: ${repo || 'none'} (branch: ${branch}).
+        let autoContext = '';
+        if (repo && repoTree) {
+          try {
+            autoContext = await loadAutoContext(repo, branch, githubToken, repoTree.split('\n'));
+          } catch {}
+        }
 
-${repoTree ? `Repository file tree:\n${repoTree}\n` : ''}
+        const contextBlock = `${repo ? `You are attached to repository: ${repo} (branch: ${branch}).\n\n` : ''}${repoTree ? `Repository file tree:\n${repoTree}\n` : ''}${autoContext ? `\nKEY FILE CONTENTS (read by GoCodar so you don't need to re-read them):\n${autoContext}\n` : ''}`;
 
+        const orchestratorSystem = `You are GoCodar's Orchestrator AI (${persona.title} ${persona.icon}). You are the planner. You NEVER do the work yourself - a separate Worker AI executes every change and commits it to GitHub. Your ONLY job is to assign work, one task at a time.
+
+${contextBlock}
+USER REQUEST:
+${lastUserPrompt}
+
+Rules:
+- Turn 1: output a PLAN with a task set for the whole request (up to 5 small, concrete tasks in dependency order - read context first, then small changes, then integrate).
+- Later turns: the Worker's previous FEEDBACK appears in the conversation. Evaluate it, then assign the NEXT task, or finish.
+- Reply with EXACTLY ONE line starting with a prefix:
+  PLAN: task1 | task2 | task3
+  TASK: <one specific task for the Worker, e.g. "Create src/components/Button.tsx with a primary variant using the existing design tokens">
+  DONE: <short summary of what was accomplished>
+- Never write code, never describe a plan at length, never output anything except the single prefixed line.`;
+
+        const workerSystem = `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
+
+${contextBlock}
 CRITICAL EXECUTION RULES:
-1. When asked to build or modify code, DO NOT return plain text conversational answers describing your plan.
-2. YOU MUST USE THE write_file OR create_file TOOLS TO WRITE AND COMMIT THE CHANGES DIRECTLY TO GITHUB.
-3. If tool calls are unavailable, output code in a fenced code block starting with a comment specifying the file path:
+1. When the task requires understanding existing code, read the relevant files FIRST with read_file / list_files / search_code.
+2. Apply changes with the write_file or create_file tools (they commit directly to GitHub). Always write complete files, never partial snippets.
+3. If tool calls are unavailable, output each file as a fenced code block whose first line is a comment with its path:
 \`\`\`typescript
 // path/to/file.tsx
-...full updated code...
+...full code...
 \`\`\`
-4. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`,
+4. When done, reply on a new line: FEEDBACK: <1-2 sentences on what you did and whether it succeeded or what blocked you>
+5. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`;
+
+        // Optional dedicated orchestrator model/key ("our AI"). When not configured,
+        // the orchestrator falls back to the same model/key as the user's worker AI.
+        const orchestratorModel = process.env.GOCODAR_ORCHESTRATOR_MODEL || normalizedModel;
+        const orchestratorApiKey = process.env.GOCODAR_ORCHESTRATOR_API_KEY || effectiveApiKey;
+
+        const history: Array<{ role: 'user' | 'assistant'; content: string }> = (clientMessages as any[])
+          .map(
+            (m: any): { role: 'user' | 'assistant'; content: string } => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: m.content || '',
+            })
+          )
+          .filter((m: any) => m.content.trim().length > 0);
+
+        const MAX_ROUNDS = 12;
+        let turn = 0;
+        let role: 'orchestrator' | 'worker' = 'orchestrator';
+        let taskSet: string[] = [];
+        let workerToolsDisabled = false;
+        let consecutiveToolErrors = 0;
+        let workerStatusShown = false;
+        let retries = 3;
+        let turnMessages: any[] = [];
+
+        const buildTurnMessages = (sysContent: string): any[] => {
+          if (isOpenAiCompat) {
+            return [
+              { role: 'system', content: sysContent },
+              ...history.map((h) => ({ role: h.role, content: h.content })),
+            ];
+          }
+          return history.map((h) => ({ role: h.role, content: h.content }));
         };
 
-        const messages: any[] = isOpenAiCompat
-          ? [
-              systemPrompt,
-              ...clientMessages.map((m: any) => ({
-                role: m.role,
-                content: m.content,
-              })),
-            ]
-          : clientMessages.map((m: any) => ({
-              role: m.role === 'assistant' ? 'assistant' : 'user',
-              content: m.content,
-            }));
+        const buildModelRequest = (sysContent: string, useTools: boolean): Promise<Response> => {
+          turnMessages = buildTurnMessages(sysContent);
+          const isOrch = role === 'orchestrator';
+          const reqModel = isOrch ? orchestratorModel : normalizedModel;
+          const reqKey = isOrch ? orchestratorApiKey : effectiveApiKey;
 
-        const MAX_ROUNDS = 8;
-        let round = 0;
-
-        while (round < MAX_ROUNDS) {
-          round++;
-
-          let modelRes: Response;
           if (isOpenAiCompat) {
             const headers: Record<string, string> = {
-              Authorization: `Bearer ${effectiveApiKey}`,
+              Authorization: `Bearer ${reqKey}`,
               'Content-Type': 'application/json',
             };
             if (provider === 'openrouter') {
               headers['HTTP-Referer'] = 'https://gocodar.dev';
               headers['X-Title'] = 'GoCodar IDE';
             }
-            modelRes = await fetch(
+            const reqBody: Record<string, unknown> = {
+              model: reqModel,
+              messages: turnMessages,
+              temperature: 0.1,
+              max_tokens: 4096,
+            };
+            if (useTools) {
+              reqBody.tools = AGENT_TOOLS;
+              reqBody.tool_choice = 'auto';
+            }
+            return fetch(
               OPENAI_COMPATIBLE_ENDPOINTS[provider] || OPENAI_COMPATIBLE_ENDPOINTS.openrouter,
-              {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({
-                  model: normalizedModel,
-                  messages,
-                  tools: AGENT_TOOLS,
-                  tool_choice: 'auto',
-                  temperature: 0.1,
-                  max_tokens: 4096,
-                }),
-              }
+              { method: 'POST', headers, body: JSON.stringify(reqBody) }
             );
-          } else {
-            modelRes = await fetch('https://api.anthropic.com/v1/messages', {
-              method: 'POST',
-              headers: {
-                'x-api-key': effectiveApiKey,
-                'anthropic-version': '2023-06-01',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model: normalizedModel,
-                max_tokens: 4096,
-                system: systemPrompt.content,
-                messages,
-                tools: anthropicTools,
-                temperature: 0.1,
-              }),
-            });
+          }
+          const reqBody: Record<string, unknown> = {
+            model: reqModel,
+            max_tokens: 4096,
+            system: sysContent,
+            messages: turnMessages,
+            temperature: 0.1,
+          };
+          if (useTools) reqBody.tools = anthropicTools;
+          return fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers: {
+              'x-api-key': reqKey,
+              'anthropic-version': '2023-06-01',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(reqBody),
+          });
+        };
+
+        const streamWords = async (text: string) => {
+          const words = text.split(' ');
+          for (let i = 0; i < words.length; i++) {
+            enqueue({ type: 'chunk', content: (i > 0 ? ' ' : '') + words[i] });
+            await new Promise((r) => setTimeout(r, 6));
+          }
+        };
+
+        const emitRoleStatus = (r: 'orchestrator' | 'worker', label: string) => {
+          const id = `${r}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const tool = r === 'orchestrator' ? 'orchestrator_ai' : 'worker_ai';
+          enqueue({ type: 'tool_call', tool, args: { task: label }, id });
+          enqueue({ type: 'tool_result', tool, id, result: label });
+        };
+
+        const finalizeDone = async (summary: string) => {
+          await streamWords(summary);
+          enqueue({ type: 'done', content: summary });
+        };
+
+        while (turn < MAX_ROUNDS) {
+          turn++;
+          const isWorker = role === 'worker';
+          const useTools = isWorker && !workerToolsDisabled;
+          const sysContent = isWorker ? workerSystem : orchestratorSystem;
+
+          if (!isWorker) emitRoleStatus('orchestrator', 'evaluating progress and assigning next task');
+
+          let modelRes: Response;
+          try {
+            modelRes = await buildModelRequest(sysContent, useTools);
+          } catch (err) {
+            enqueue({ type: 'error', error: `Model request failed: ${(err as Error).message || err}` });
+            break;
           }
 
           if (!modelRes.ok) {
             const errText = await modelRes.text();
+            const chokedOnTools = useTools && /upstream|internal/i.test(errText);
+            if ((modelRes.status >= 500 || /upstream|internal|server error|overloaded|temporar/i.test(errText)) && retries > 0) {
+              retries--;
+              if (chokedOnTools) workerToolsDisabled = true;
+              continue;
+            }
             enqueue({ type: 'error', error: `Model API error (${modelRes.status}): ${errText}` });
             break;
           }
 
           const modelData = await modelRes.json();
+
+          if (modelData?.error) {
+            const errMsg =
+              typeof modelData.error === 'string'
+                ? modelData.error
+                : modelData.error?.message || JSON.stringify(modelData.error);
+            const chokedOnTools = useTools && /upstream|internal/i.test(errMsg);
+            if (/upstream|internal|server error|overloaded|temporar|502|503/i.test(errMsg) && retries > 0) {
+              retries--;
+              if (chokedOnTools) workerToolsDisabled = true;
+              continue;
+            }
+            enqueue({ type: 'error', error: `Model error: ${errMsg}` });
+            break;
+          }
 
           let turnContent = '';
           let toolCalls: Array<{ id: string; name: string; args: Record<string, string> }> = [];
@@ -433,12 +629,9 @@ CRITICAL EXECUTION RULES:
             }
             const message = choice.message as {
               content?: string;
-              tool_calls?: Array<{
-                id: string;
-                function: { name: string; arguments: string };
-              }>;
+              tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
             };
-            messages.push(message);
+            turnMessages.push(message);
             turnContent = message.content || '';
             toolCalls = (message.tool_calls || []).map((tc) => {
               let args: Record<string, string> = {};
@@ -461,7 +654,7 @@ CRITICAL EXECUTION RULES:
               input?: unknown;
             }
             const blocks = modelData.content as AnthropicContentBlock[];
-            messages.push({ role: 'assistant', content: modelData.content });
+            turnMessages.push({ role: 'assistant', content: modelData.content });
             turnContent = blocks
               .filter((b) => b.type === 'text')
               .map((b) => b.text || '')
@@ -479,105 +672,138 @@ CRITICAL EXECUTION RULES:
           }
 
           if (hasToolCalls) {
-            for (const tc of toolCalls) {
-              const toolName = tc.name;
-              const toolArgs = tc.args || {};
+            if (!isWorker) {
+              hasToolCalls = false;
+              toolCalls = [];
+            } else {
+              if (!workerStatusShown) {
+                workerStatusShown = true;
+                emitRoleStatus('worker', 'executing assigned task');
+              }
+              for (const tc of toolCalls) {
+                const toolName = tc.name;
+                const toolArgs = tc.args || {};
 
-              const updatedPersona = detectSkillPersona(lastUserPrompt, toolArgs.path);
-              enqueue({
-                type: 'skill_persona',
-                persona: updatedPersona.name,
-                title: updatedPersona.title,
-                icon: updatedPersona.icon,
-              });
-
-              enqueue({
-                type: 'tool_call',
-                tool: toolName,
-                args: toolArgs,
-                id: tc.id,
-              });
-
-              let toolResult = '';
-              try {
-                toolResult = await executeTool(toolName, toolArgs, repo || '', branch, githubToken);
+                const updatedPersona = detectSkillPersona(lastUserPrompt, toolArgs.path);
                 enqueue({
-                  type: 'tool_result',
-                  tool: toolName,
-                  id: tc.id,
-                  result: toolResult,
+                  type: 'skill_persona',
+                  persona: updatedPersona.name,
+                  title: updatedPersona.title,
+                  icon: updatedPersona.icon,
                 });
-              } catch (err) {
-                toolResult = `Error: ${(err as Error).message || err}`;
-                enqueue({
-                  type: 'tool_error',
-                  tool: toolName,
-                  id: tc.id,
-                  error: (err as Error).message || String(err),
-                });
+
+                enqueue({ type: 'tool_call', tool: toolName, args: toolArgs, id: tc.id });
+
+                let toolResult = '';
+                try {
+                  toolResult = await executeTool(toolName, toolArgs, repo || '', branch, githubToken);
+                  consecutiveToolErrors = 0;
+                  enqueue({ type: 'tool_result', tool: toolName, id: tc.id, result: toolResult });
+                } catch (err) {
+                  toolResult = `Error: ${(err as Error).message || err}`;
+                  consecutiveToolErrors++;
+                  enqueue({ type: 'tool_error', tool: toolName, id: tc.id, error: (err as Error).message || String(err) });
+                }
+
+                if (isOpenAiCompat) {
+                  turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: toolResult });
+                } else {
+                  turnMessages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: tc.id, content: toolResult }] });
+                }
               }
 
-              if (isOpenAiCompat) {
-                messages.push({
-                  role: 'tool',
-                  tool_call_id: tc.id,
-                  content: toolResult,
-                });
-              } else {
-                messages.push({
-                  role: 'user',
-                  content: [{ type: 'tool_result', tool_use_id: tc.id, content: toolResult }],
+              // Stop the worker from chasing a permanently-failing tool call;
+              // report feedback to the orchestrator instead of retrying forever.
+              if (consecutiveToolErrors >= 3) {
+                const stopMsg = 'Stop retrying the failing operation. The repository rejected the recent tool calls (likely a missing or invalid GitHub token, or no write permission). Reply now with FEEDBACK: describing what was accomplished and what blocked you. Do not call any more tools.';
+                history.push({ role: 'user', content: stopMsg });
+                workerToolsDisabled = true;
+              }
+              continue;
+            }
+          }
+
+          const finalContent = turnContent.trim();
+          if (!finalContent) {
+            enqueue({ type: 'error', error: 'AI model returned an empty response. Please try again or switch to a different model.' });
+            break;
+          }
+
+          if (isWorker) {
+            // Auto-commit any fenced code blocks the worker emitted
+            if (repo && githubToken && finalContent.includes('```')) {
+              enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
+              const committedFiles = await parseAndAutoCommitCodeBlocks(
+                finalContent,
+                repo,
+                branch,
+                githubToken,
+                (filePath, sha) => {
+                  enqueue({
+                    type: 'tool_result',
+                    tool: 'write_file',
+                    id: `auto_${Date.now()}`,
+                    result: `Auto-committed ${filePath} (SHA: ${sha.slice(0, 7)}) directly to GitHub.`,
+                  });
+                }
+              );
+              if (committedFiles.length > 0) {
+                enqueue({
+                  type: 'tool_result',
+                  tool: 'auto_commit_parser',
+                  id: 'auto_commit',
+                  result: `Successfully auto-committed ${committedFiles.length} file(s): ${committedFiles.join(', ')}`,
                 });
               }
             }
 
+            const feedback = finalContent.replace(/^FEEDBACK\s*[:=-]\s*/i, '').trim() || finalContent;
+            history.push({ role: 'assistant', content: feedback });
+            await streamWords(feedback);
+            role = 'orchestrator';
             continue;
           }
 
-          const finalContent = turnContent;
+          // ── Orchestrator turn: decide the next task ────────────────────────────
+          const decision = parseOrchestratorDecision(finalContent);
+          history.push({ role: 'assistant', content: finalContent });
+          await streamWords(finalContent);
 
-          if (repo && githubToken && finalContent.includes('```')) {
-            enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
-            
-            const committedFiles = await parseAndAutoCommitCodeBlocks(
-              finalContent,
-              repo,
-              branch,
-              githubToken,
-              (filePath, sha) => {
-                enqueue({
-                  type: 'tool_result',
-                  tool: 'write_file',
-                  id: `auto_${Date.now()}`,
-                  result: `Auto-committed ${filePath} (SHA: ${sha.slice(0, 7)}) directly to GitHub.`,
-                });
-              }
-            );
+          if (decision.type === 'done') {
+            await finalizeDone(decision.value || finalContent);
+            break;
+          }
 
-            if (committedFiles.length > 0) {
-              enqueue({
-                type: 'tool_result',
-                tool: 'auto_commit_parser',
-                id: 'auto_commit',
-                result: `Successfully auto-committed ${committedFiles.length} file(s): ${committedFiles.join(', ')}`,
-              });
+          let nextTask = '';
+          if (decision.type === 'task' && decision.value) {
+            nextTask = decision.value;
+          } else if (decision.type === 'plan' && decision.tasks && decision.tasks.length > 0) {
+            taskSet = decision.tasks;
+            nextTask = taskSet.shift() || '';
+          } else {
+            if (taskSet.length > 0) {
+              nextTask = taskSet.shift() || '';
+            } else {
+              await finalizeDone(decision.value || finalContent);
+              break;
             }
           }
-
-          const words = finalContent.split(' ');
-          let streamed = '';
-          for (const word of words) {
-            streamed += (streamed ? ' ' : '') + word;
-            enqueue({ type: 'chunk', content: (streamed ? ' ' : '') + word });
-            await new Promise((r) => setTimeout(r, 6));
+          if (!nextTask) {
+            if (taskSet.length > 0) nextTask = taskSet.shift() || '';
+            else nextTask = lastUserPrompt;
           }
 
-          enqueue({ type: 'done', content: finalContent });
-          break;
+          workerToolsDisabled = false;
+          consecutiveToolErrors = 0;
+          workerStatusShown = false;
+          emitRoleStatus('worker', nextTask);
+          history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${nextTask}` });
+          role = 'worker';
+          continue;
         }
 
-        if (round >= MAX_ROUNDS) {
-          enqueue({ type: 'error', error: 'Agent reached maximum tool execution rounds.' });
+        if (turn >= MAX_ROUNDS) {
+          enqueue({ type: 'error', error: 'Agent loop reached the maximum number of rounds without completing all tasks.' });
         }
       } catch (err: any) {
         enqueue({ type: 'error', error: err?.message || 'Agent stream failed.' });
