@@ -288,6 +288,21 @@ function parseOrchestratorDecision(text: string): { type: 'plan' | 'task' | 'don
   return { type: 'unknown', value: t };
 }
 
+// Worker replies with FEEDBACK: ... optionally followed by a TASKS: list it derived
+// from the files it read. Split the two so the orchestrator can keep the task list.
+function parseWorkerFeedback(text: string): { feedback: string; tasks: string[] } {
+  const tasksMatch = text.match(/TASKS\s*[:=]?\s*([\s\S]+)/i);
+  if (tasksMatch) {
+    const feedback =
+      text.slice(0, tasksMatch.index).replace(/FEEDBACK\s*[:=]\s*/i, '').trim() || 'Task completed.';
+    return { feedback, tasks: extractTaskList(tasksMatch[1]) };
+  }
+  return {
+    feedback: text.replace(/FEEDBACK\s*[:=]\s*/i, '').trim() || text.trim(),
+    tasks: [],
+  };
+}
+
 // Auto-read high-value files server-side so models that can't call tools still get
 // real repository context before doing the work. Mirrors "agent reads context first".
 async function loadAutoContext(repo: string, branch: string, token: string | undefined, treePaths: string[]): Promise<string> {
@@ -449,6 +464,7 @@ ${lastUserPrompt}
 Rules:
 - Turn 1: output a PLAN with a task set for the whole request (up to 5 small, concrete tasks in dependency order - read context first, then small changes, then integrate).
 - Later turns: the Worker's previous FEEDBACK appears in the conversation. Evaluate it, then assign the NEXT task, or finish.
+- IMPORTANT: when the Worker has READ files it will reply with a TASKS list (the concrete remaining work it derived from the file contents). KEEP that list - treat it as the authoritative task set. Assign tasks from it one at a time, starting with the first unfinished task, and do not declare DONE while it still has unfinished tasks.
 - Reply with EXACTLY ONE line starting with a prefix:
   PLAN: task1 | task2 | task3
   TASK: <one specific task for the Worker, e.g. "Create src/components/Button.tsx with a primary variant using the existing design tokens">
@@ -467,7 +483,13 @@ CRITICAL EXECUTION RULES:
 ...full code...
 \`\`\`
 4. When done, reply on a new line: FEEDBACK: <1-2 sentences on what you did and whether it succeeded or what blocked you>
-5. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`;
+5. After you have READ files (used read_file / list_files / search_code), you MUST end your reply with the concrete remaining work derived from what you read, one per line, like:
+TASKS:
+1. Create src/components/Button.tsx with a primary variant using the existing design tokens
+2. Update src/App.tsx to import and use Button
+3. ...
+The Orchestrator keeps this list and uses it to give you the next task.
+6. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`;
 
         // Optional dedicated orchestrator model/key ("our AI"). When not configured,
         // the orchestrator falls back to the same model/key as the user's worker AI.
@@ -483,12 +505,17 @@ CRITICAL EXECUTION RULES:
           )
           .filter((m: any) => m.content.trim().length > 0);
 
-        const MAX_ROUNDS = 12;
+        const MAX_ROUNDS = 20;
         let turn = 0;
         let role: 'orchestrator' | 'worker' = 'orchestrator';
         let taskSet: string[] = [];
+        let pendingTasks: string[] = [];
+        let writtenFileCount = 0;
+        let forcedAssignments = 0;
         let workerToolsDisabled = false;
         let consecutiveToolErrors = 0;
+        let lastToolSig = '';
+        let sameToolCount = 0;
         let workerStatusShown = false;
         let retries = 3;
         let turnMessages: any[] = [];
@@ -567,14 +594,23 @@ CRITICAL EXECUTION RULES:
           enqueue({ type: 'tool_result', tool, id, result: label });
         };
 
-        const finalizeDone = async (summary: string) => {
+                const finalizeDone = async (summary: string) => {
           await streamWords(summary);
           enqueue({ type: 'done', content: summary });
         };
 
+        const assignToWorker = (task: string) => {
+          workerToolsDisabled = false;
+          consecutiveToolErrors = 0;
+          workerStatusShown = false;
+          emitRoleStatus('worker', task);
+          history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}` });
+          role = 'worker';
+        };
+
         while (turn < MAX_ROUNDS) {
           turn++;
-          const isWorker = role === 'worker';
+          const isWorker = (role as 'orchestrator' | 'worker') === 'worker';
           const useTools = isWorker && !workerToolsDisabled;
           const sysContent = isWorker ? workerSystem : orchestratorSystem;
 
@@ -684,6 +720,31 @@ CRITICAL EXECUTION RULES:
                 const toolName = tc.name;
                 const toolArgs = tc.args || {};
 
+                // Free models sometimes re-issue the exact same tool call over and
+                // over (e.g. re-reading the same file). Detect and block repeats so
+                // the worker actually proceeds to the work after reading.
+                const sig = `${toolName}:${JSON.stringify(toolArgs)}`;
+                if (sig === lastToolSig) sameToolCount++;
+                else {
+                  sameToolCount = 1;
+                  lastToolSig = sig;
+                }
+
+                if (sameToolCount > 2) {
+                  const blockedMsg = 'Blocked: you already performed this exact tool call and have its result. Do not repeat it. Take the next action to finish your task, or reply with FEEDBACK: summarizing your progress.';
+                  enqueue({ type: 'tool_error', tool: toolName, id: tc.id, error: 'Repeated identical tool call blocked.' });
+                  if (isOpenAiCompat) {
+                    turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: blockedMsg });
+                  } else {
+                    turnMessages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: tc.id, content: blockedMsg }] });
+                  }
+                  if (sameToolCount > 4) {
+                    history.push({ role: 'user', content: 'You keep repeating the same tool call. Stop using tools and reply with FEEDBACK: describing your progress and what blocked you.' });
+                    workerToolsDisabled = true;
+                  }
+                  break;
+                }
+
                 const updatedPersona = detectSkillPersona(lastUserPrompt, toolArgs.path);
                 enqueue({
                   type: 'skill_persona',
@@ -698,6 +759,10 @@ CRITICAL EXECUTION RULES:
                 try {
                   toolResult = await executeTool(toolName, toolArgs, repo || '', branch, githubToken);
                   consecutiveToolErrors = 0;
+                  if (toolName === 'write_file' || toolName === 'create_file') {
+                    writtenFileCount++;
+                    forcedAssignments = 0;
+                  }
                   enqueue({ type: 'tool_result', tool: toolName, id: tc.id, result: toolResult });
                 } catch (err) {
                   toolResult = `Error: ${(err as Error).message || err}`;
@@ -748,6 +813,7 @@ CRITICAL EXECUTION RULES:
                 }
               );
               if (committedFiles.length > 0) {
+                writtenFileCount += committedFiles.length;
                 enqueue({
                   type: 'tool_result',
                   tool: 'auto_commit_parser',
@@ -757,8 +823,19 @@ CRITICAL EXECUTION RULES:
               }
             }
 
-            const feedback = finalContent.replace(/^FEEDBACK\s*[:=-]\s*/i, '').trim() || finalContent;
-            history.push({ role: 'assistant', content: feedback });
+            // Split the worker's reply into FEEDBACK + proposed TASKS list, and hand
+            // the task list to the orchestrator to keep for prompting future tasks.
+            const parsed = parseWorkerFeedback(finalContent);
+            const feedback = parsed.feedback || finalContent;
+            if (parsed.tasks.length > 0) {
+              pendingTasks = parsed.tasks;
+              taskSet = [];
+            }
+            const handoff =
+              parsed.tasks.length > 0
+                ? `${feedback}\n\nTASKS:\n${parsed.tasks.map((t, i) => `${i + 1}. ${t}`).join('\n')}`
+                : feedback;
+            history.push({ role: 'assistant', content: handoff });
             await streamWords(feedback);
             role = 'orchestrator';
             continue;
@@ -769,7 +846,20 @@ CRITICAL EXECUTION RULES:
           history.push({ role: 'assistant', content: finalContent });
           await streamWords(finalContent);
 
+          const takeNextPending = (): string => pendingTasks.shift() || taskSet.shift() || '';
+
           if (decision.type === 'done') {
+            // Never accept DONE right after the worker only READ files (no writes yet)
+            // while a worker-derived task list still exists - assign the next task.
+            const remaining = pendingTasks.length + taskSet.length;
+            if (writtenFileCount === 0 && remaining > 0 && forcedAssignments < 2) {
+              forcedAssignments++;
+              const next = takeNextPending();
+              if (next) {
+                assignToWorker(next);
+                continue;
+              }
+            }
             await finalizeDone(decision.value || finalContent);
             break;
           }
@@ -781,24 +871,17 @@ CRITICAL EXECUTION RULES:
             taskSet = decision.tasks;
             nextTask = taskSet.shift() || '';
           } else {
-            if (taskSet.length > 0) {
-              nextTask = taskSet.shift() || '';
-            } else {
+            nextTask = takeNextPending();
+            if (!nextTask) {
               await finalizeDone(decision.value || finalContent);
               break;
             }
           }
           if (!nextTask) {
-            if (taskSet.length > 0) nextTask = taskSet.shift() || '';
-            else nextTask = lastUserPrompt;
+            nextTask = takeNextPending() || lastUserPrompt;
           }
 
-          workerToolsDisabled = false;
-          consecutiveToolErrors = 0;
-          workerStatusShown = false;
-          emitRoleStatus('worker', nextTask);
-          history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${nextTask}` });
-          role = 'worker';
+          assignToWorker(nextTask);
           continue;
         }
 
