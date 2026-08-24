@@ -1,0 +1,23 @@
+Plan: GoCodar AI = orchestrator, in-app connected model = worker
+Goal
+The orchestrator role always runs on a GoCodar-managed AI (GoCodar's own OpenRouter key + nvidia/nemotron-3.5-lightning:free, overridable via env). The worker role always runs on the model the user connects inside the app (their provider/key/model from Settings). Two genuinely separate brains.
+Current state (what's blocking this)
+- stream/route.ts:496-497 — orchestratorModel/orchestratorApiKey fall back to the user's model/key when env vars are unset. That's the "same model wears two hats" behavior.
+- stream/route.ts:533 — buildModelRequest picks request format from the user's provider (isOpenAiCompat). If the user's provider is Anthropic, the orchestrator would wrongly use Anthropic format against GoCodar's OpenRouter key.
+- Both need to be role-aware.
+Changes
+1. src/lib/ai/defaults.ts — add DEFAULT_ORCHESTRATOR_MODEL = 'nvidia/nemotron-3.5-lightning:free'.
+2. src/app/api/agent/stream/route.ts — two changes:
+- Defaults:
+orchestratorModel  = GOCODAR_ORCHESTRATOR_MODEL || DEFAULT_ORCHESTRATOR_MODEL
+orchestratorApiKey = GOCODAR_ORCHESTRATOR_API_KEY || OPENROUTER_API_KEY || NEXT_PUBLIC_OPENROUTER_API_KEY
+(always GoCodar's brain, never the user's).
+- Split request building by role:
+- buildOrchestratorRequest() → always OpenRouter chat/completions, OpenAI-compatible format, GoCodar key + orchestrator model, no tools, HTTP-Referer/X-Title headers.
+- buildWorkerRequest(useTools) → the existing format branch (OpenAI-compatible or Anthropic-native), user's key + normalizedModel (the in-app connected model). Worker logic, guards, auto-commit, and TASKS handoff are unchanged.
+3. .env.example — document GOCODAR_ORCHESTRATOR_MODEL and GOCODAR_ORCHESTRATOR_API_KEY (both optional; defaults as above).
+Verification
+1. npx tsc --noEmit.
+2. Confirm nvidia/nemotron-3.5-lightning:free is live on OpenRouter (free slugs change often — if retired, swap the default constant).
+3. Live test, user provider = openrouter + free nemotron worker: orchestrator events should use the orchestrator model on GoCodar's key, worker events the user's model.
+4. Live test, user provider = anthropic: worker uses Anthropic-native; orchestrator still hits OpenRouter correctly (proves the format split).

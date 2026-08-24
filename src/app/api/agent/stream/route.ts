@@ -1,5 +1,9 @@
 import { NextRequest } from 'next/server';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
+import { runCommand } from '@/lib/sandbox/runner';
+import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
+import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
+import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -85,6 +89,9 @@ const AGENT_TOOLS = [
 
 // ── Skill Persona Detector ───────────────────────────────────────────────────
 
+// Tools that never mutate the repository. Plan mode restricts the worker to these.
+const READ_ONLY_TOOL_NAMES = new Set(['read_file', 'list_files', 'search_code']);
+
 function detectSkillPersona(prompt: string, lastPath?: string): { name: string; title: string; icon: string } {
   const p = (prompt + ' ' + (lastPath || '')).toLowerCase();
 
@@ -159,51 +166,139 @@ async function searchCode(repo: string, query: string, token?: string): Promise<
   return items.map((i) => i.path).join('\n');
 }
 
-async function writeFile(
+// ── Branch-per-run & atomic commits (GitHub Git Data API) ──────────────────────
+
+async function getBranchHeadSha(repo: string, branch: string, token?: string): Promise<string | null> {
+  const res = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`, {
+    headers: await ghHeaders(token),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data?.object?.sha || null;
+}
+
+/**
+ * Creates `agent/<stamp>` off baseBranch so the agent never touches the user's
+ * branch directly. Returns the new branch name or null on failure.
+ */
+async function createAgentBranch(repo: string, baseBranch: string, token?: string): Promise<string | null> {
+  const baseSha = await getBranchHeadSha(repo, baseBranch, token);
+  if (!baseSha) return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const name = `agent/r-${Date.now().toString(36)}${attempt > 0 ? `-${attempt}` : ''}`;
+    const res = await fetch(`https://api.github.com/repos/${repo}/git/refs`, {
+      method: 'POST',
+      headers: { ...(await ghHeaders(token)), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: `refs/heads/${name}`, sha: baseSha }),
+    });
+    if (res.ok) return name;
+    if (res.status !== 422) return null;
+  }
+  return null;
+}
+
+/**
+ * Commits ALL staged files as ONE commit via blobs -> tree -> commit -> ref update.
+ */
+async function commitFilesAtomically(
   repo: string,
-  path: string,
-  content: string,
-  message: string,
   branch: string,
+  files: Array<{ path: string; content: string }>,
+  message: string,
   token?: string
 ): Promise<string> {
   const headers = { ...(await ghHeaders(token)), 'Content-Type': 'application/json' };
-  const cleanPath = path.replace(/^\//, '');
 
-  let sha: string | undefined;
-  try {
-    const existRes = await fetch(
-      `https://api.github.com/repos/${repo}/contents/${cleanPath}?ref=${branch}`,
-      { headers: await ghHeaders(token) }
-    );
-    if (existRes.ok) {
-      const existData = await existRes.json();
-      sha = existData.sha;
-    }
-  } catch {}
+  const headSha = await getBranchHeadSha(repo, branch, token);
+  if (!headSha) throw new Error(`Cannot resolve head of branch ${branch}.`);
+  const commitRes = await fetch(`https://api.github.com/repos/${repo}/git/commits/${headSha}`, { headers });
+  if (!commitRes.ok) throw new Error(`Cannot read base commit (${commitRes.status}).`);
+  const baseTree = ((await commitRes.json())?.tree?.sha as string) || undefined;
 
-  const encoder = new TextEncoder();
-  const bytes = encoder.encode(content);
-  let binary = '';
-  bytes.forEach((b) => (binary += String.fromCharCode(b)));
-  const encoded = btoa(binary);
-
-  const body: any = { message: message || `agent: update ${cleanPath}`, content: encoded, branch };
-  if (sha) body.sha = sha;
-
-  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${cleanPath}`, {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`GitHub write failed (${res.status}): ${errText}`);
+  const tree: Array<{ path: string; mode: string; type: string; sha: string }> = [];
+  for (const file of files) {
+    const blobRes = await fetch(`https://api.github.com/repos/${repo}/git/blobs`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ content: file.content, encoding: 'utf-8' }),
+    });
+    if (!blobRes.ok) throw new Error(`Blob creation failed for ${file.path} (${blobRes.status}).`);
+    tree.push({ path: file.path.replace(/^\//, ''), mode: '100644', type: 'blob', sha: (await blobRes.json()).sha });
   }
 
-  const data = await res.json();
-  return data.commit?.sha || 'committed';
+  const treeRes = await fetch(`https://api.github.com/repos/${repo}/git/trees`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(baseTree ? { base_tree: baseTree, tree } : { tree }),
+  });
+  if (!treeRes.ok) throw new Error(`Tree creation failed (${treeRes.status}): ${await treeRes.text()}`);
+  const newTreeSha = (await treeRes.json()).sha;
+
+  const newCommitRes = await fetch(`https://api.github.com/repos/${repo}/git/commits`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message, tree: newTreeSha, parents: [headSha] }),
+  });
+  if (!newCommitRes.ok) throw new Error(`Commit creation failed (${newCommitRes.status}).`);
+  const newCommitSha = (await newCommitRes.json()).sha;
+
+  const refRes = await fetch(`https://api.github.com/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ sha: newCommitSha, force: false }),
+  });
+  if (!refRes.ok) throw new Error(`Ref update failed (${refRes.status}): ${await refRes.text()}`);
+  return newCommitSha;
+}
+
+// ── Run persistence (best-effort; never blocks or fails a run) ─────────────────
+
+interface AgentRunLogInit {
+  provider: string;
+  model: string;
+  mode: string;
+  repo?: string;
+  base_branch?: string;
+  request_text?: string;
+}
+
+type AgentRunLogPatch = Partial<{
+  status: string;
+  completion_summary: string;
+  error_message: string;
+  files_written: number;
+  agent_branch: string;
+  verification_status: string;
+  verification_output: string;
+  rounds: number;
+}>;
+
+const RUN_LOG_TABLE = 'agent_run_logs';
+
+async function createRunLog(init: AgentRunLogInit): Promise<string | null> {
+  try {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL) return null;
+    const { data, error } = await platformSupabaseAdmin
+      .from(RUN_LOG_TABLE)
+      .insert({ ...init, status: 'running' })
+      .select('id')
+      .single();
+    if (error) throw error;
+    return data?.id || null;
+  } catch (err) {
+    console.warn('[RunLog] insert failed:', err);
+    return null;
+  }
+}
+
+async function updateRunLog(id: string | null, patch: AgentRunLogPatch): Promise<void> {
+  if (!id) return;
+  try {
+    const { error } = await platformSupabaseAdmin.from(RUN_LOG_TABLE).update(patch).eq('id', id);
+    if (error) throw error;
+  } catch (err) {
+    console.warn('[RunLog] update failed:', err);
+  }
 }
 
 async function executeTool(
@@ -211,7 +306,8 @@ async function executeTool(
   args: Record<string, string>,
   repo: string,
   branch: string,
-  token?: string
+  token: string | undefined,
+  opts: { allowWrite: boolean; stage: (path: string, content: string) => void }
 ): Promise<string> {
   switch (name) {
     case 'read_file':
@@ -222,9 +318,17 @@ async function executeTool(
     case 'search_code':
       return searchCode(repo, args.query, token);
     case 'write_file':
-    case 'create_file':
-      const commitSha = await writeFile(repo, args.path, args.content, args.commit_message || `agent update ${args.path}`, branch, token);
-      return `Committed. SHA: ${commitSha}. File written to ${args.path} on branch ${branch}.`;
+    case 'create_file': {
+      if (!opts.allowWrite) {
+        return 'Blocked: PLAN MODE is read-only. Record this change as a step in the implementation plan instead of writing it.';
+      }
+      if (!repo || !token) return 'Error: no repository or GitHub token available for writes.';
+      if (!args.path || typeof args.content !== 'string' || !args.content.trim()) {
+        return 'Error: path and non-empty content are required.';
+      }
+      opts.stage(args.path.replace(/^\//, ''), args.content);
+      return `Staged ${args.path}. It will be committed to ${branch} atomically with the other changes in this batch.`;
+    }
     default:
       return `Unknown tool: ${name}`;
   }
@@ -347,34 +451,35 @@ async function loadAutoContext(repo: string, branch: string, token: string | und
   return parts.join('\n\n');
 }
 
-async function parseAndAutoCommitCodeBlocks(
+async function parseAndAutoStageCodeBlocks(
   text: string,
-  repo: string,
-  branch: string,
-  token?: string,
-  onCommit?: (path: string, sha: string) => void
+  stage: (path: string, content: string) => void
 ): Promise<string[]> {
-  if (!repo || !token) return [];
-  const committedPaths: string[] = [];
+  const stagedPaths: string[] = [];
 
-  const fileBlockRegex = /```[\w]*\n\s*(?:\/\/|\/\*|#|<!--)\s*([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+)\s*(?:\*\/|-->)?\n([\s\S]*?)```/g;
-  let match;
+  // Models emit file blocks in two common shapes:
+  //   1. filename on the fence info line:      ```tsx src/App.tsx
+  //   2. path comment as the first inner line: // src/App.tsx
+  const patterns = [
+    /```[\w-]*[ \t]+([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})[ \t]*\r?\n([\s\S]*?)```/g,
+    /```[\w-]*\r?\n\s*(?:\/\/|\/\*|#|<!--)\s*([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})\s*(?:\*\/|-->)?\s*\r?\n([\s\S]*?)```/g,
+  ];
+  const seen = new Set<string>();
 
-  while ((match = fileBlockRegex.exec(text)) !== null) {
-    const filePath = match[1].trim();
-    const fileContent = match[2];
-    if (filePath && fileContent) {
-      try {
-        const sha = await writeFile(repo, filePath, fileContent, `agent: auto-build update ${filePath}`, branch, token);
-        committedPaths.push(filePath);
-        if (onCommit) onCommit(filePath, sha);
-      } catch (err) {
-        console.error(`Auto-commit error for ${filePath}:`, err);
-      }
+  for (const fileBlockRegex of patterns) {
+    fileBlockRegex.lastIndex = 0;
+    let match;
+    while ((match = fileBlockRegex.exec(text)) !== null) {
+      const filePath = match[1].trim();
+      const fileContent = match[2];
+      if (!filePath || !fileContent || seen.has(filePath) || fileContent.trim().length < 6) continue;
+      seen.add(filePath);
+      stage(filePath.replace(/^\//, ''), fileContent);
+      stagedPaths.push(filePath);
     }
   }
 
-  return committedPaths;
+  return stagedPaths;
 }
 
 export async function POST(req: NextRequest) {
@@ -387,7 +492,10 @@ export async function POST(req: NextRequest) {
     repo,
     branch = 'main',
     githubToken,
+    mode,
   } = body;
+
+  const executionMode: 'plan' | 'build' = mode === 'plan' ? 'plan' : 'build';
 
   const effectiveApiKey = apiKey || process.env.OPENROUTER_API_KEY || process.env.NEXT_PUBLIC_OPENROUTER_API_KEY;
 
@@ -400,15 +508,11 @@ export async function POST(req: NextRequest) {
 
   const normalizedModel = resolveModel(provider, model);
   const isOpenAiCompat = isOpenAICompatible(provider);
-  const anthropicTools = AGENT_TOOLS.map((t: any) => ({
-    name: t.function.name,
-    description: t.function.description,
-    input_schema: t.function.parameters,
-  }));
 
   const readable = new ReadableStream({
     async start(controller) {
       const enqueue = (data: object) => controller.enqueue(sseChunk(data));
+      let runLogId: string | null = null;
 
       try {
         const lastUserPrompt = [...clientMessages].reverse().find((m: any) => m.role === 'user')?.content || '';
@@ -465,11 +569,15 @@ Rules:
 - Turn 1: output a PLAN with a task set for the whole request (up to 5 small, concrete tasks in dependency order - read context first, then small changes, then integrate).
 - Later turns: the Worker's previous FEEDBACK appears in the conversation. Evaluate it, then assign the NEXT task, or finish.
 - IMPORTANT: when the Worker has READ files it will reply with a TASKS list (the concrete remaining work it derived from the file contents). KEEP that list - treat it as the authoritative task set. Assign tasks from it one at a time, starting with the first unfinished task, and do not declare DONE while it still has unfinished tasks.
+- Only reply DONE when the Worker's latest FEEDBACK confirms real files were written/committed. If the Worker only READ files, assign an explicit "IMPLEMENT NOW ..." task instead of DONE.
 - Reply with EXACTLY ONE line starting with a prefix:
   PLAN: task1 | task2 | task3
   TASK: <one specific task for the Worker, e.g. "Create src/components/Button.tsx with a primary variant using the existing design tokens">
   DONE: <short summary of what was accomplished>
-- Never write code, never describe a plan at length, never output anything except the single prefixed line.`;
+- Never write code, never describe a plan at length, never output anything except the single prefixed line.
+${executionMode === 'plan'
+? `MODE: PLAN (read-only run). No code will be written. Assign research/analysis tasks that gather everything needed to implement "${lastUserPrompt.slice(0, 200)}". When research is complete, reply DONE whose value is the COMPLETE implementation plan: numbered steps, exact files to create/modify, key code decisions, and verification steps.`
+: ''}`;
 
         const workerSystem = `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
 
@@ -489,12 +597,48 @@ TASKS:
 2. Update src/App.tsx to import and use Button
 3. ...
 The Orchestrator keeps this list and uses it to give you the next task.
-6. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.`;
+6. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.
+7. NEVER finish after only reading files. Once you have enough context, IMMEDIATELY apply the changes with write_file/create_file in this same working session. Reading without writing is a failed task.
+8. TASKS items must be concrete write/integrate actions - never "read/explore X" entries.
+${executionMode === 'plan'
+? `PLAN MODE: You have NO write access (write_file/create_file are disabled). Investigate with read_file/list_files/search_code only. FEEDBACK reports findings and analysis; TASKS lists remaining research. Be exhaustive so the plan is precise.`
+: ''}`;
 
-        // Optional dedicated orchestrator model/key ("our AI"). When not configured,
-        // the orchestrator falls back to the same model/key as the user's worker AI.
-        const orchestratorModel = process.env.GOCODAR_ORCHESTRATOR_MODEL || normalizedModel;
-        const orchestratorApiKey = process.env.GOCODAR_ORCHESTRATOR_API_KEY || effectiveApiKey;
+        // ── One brain, two hats ─────────────────────────────────────────────────
+        // BOTH roles (orchestrator + worker) run on the model/key the user connected
+        // in the app. They differ only by system prompt and tool access.
+        //
+        // Branch-per-run: in build mode the agent works on a disposable
+        // agent/<stamp> branch so the user's branch is never touched directly.
+        let activeBranch = branch;
+        if (repo && githubToken && executionMode === 'build') {
+          try {
+            const agentBranch = await createAgentBranch(repo, branch, githubToken);
+            if (agentBranch) activeBranch = agentBranch;
+            else {
+              enqueue({
+                type: 'tool_error',
+                tool: 'create_branch',
+                id: `branch_${Date.now()}`,
+                error: `Could not create agent branch; falling back to writing directly on ${branch}. Check token permissions.`,
+              });
+            }
+          } catch (err) {
+            console.warn('Agent branch creation failed:', err);
+          }
+        }
+
+        const createdRunLogId = await createRunLog({
+          provider,
+          model: normalizedModel,
+          mode: executionMode,
+          repo,
+          base_branch: branch,
+          request_text: lastUserPrompt.slice(0, 4000),
+        });
+        runLogId = createdRunLogId;
+
+        enqueue({ type: 'run_info', mode: executionMode, base_branch: branch, agent_branch: activeBranch, run_log_id: runLogId });
 
         const history: Array<{ role: 'user' | 'assistant'; content: string }> = (clientMessages as any[])
           .map(
@@ -519,59 +663,109 @@ The Orchestrator keeps this list and uses it to give you the next task.
         let workerStatusShown = false;
         let retries = 3;
         let turnMessages: any[] = [];
+        let taskThreadStarted = false;
+        let emptyReplies = 0;
 
-        const buildTurnMessages = (sysContent: string): any[] => {
-          if (isOpenAiCompat) {
-            return [
-              { role: 'system', content: sysContent },
-              ...history.map((h) => ({ role: h.role, content: h.content })),
-            ];
-          }
-          return history.map((h) => ({ role: h.role, content: h.content }));
+        // Staged writes are flushed as ONE atomic commit per worker turn.
+        const stagedWrites: Array<{ path: string; content: string }> = [];
+        const stageWrite = (filePath: string, content: string) => {
+          stagedWrites.push({ path: filePath, content });
         };
 
-        const buildModelRequest = (sysContent: string, useTools: boolean): Promise<Response> => {
-          turnMessages = buildTurnMessages(sysContent);
-          const isOrch = role === 'orchestrator';
-          const reqModel = isOrch ? orchestratorModel : normalizedModel;
-          const reqKey = isOrch ? orchestratorApiKey : effectiveApiKey;
+        const flushStagedWrites = async (label: string): Promise<boolean> => {
+          if (!stagedWrites.length || !repo || !githubToken) return true;
+          const files = stagedWrites.splice(0, stagedWrites.length);
+          try {
+            const sha = await commitFilesAtomically(
+              repo,
+              activeBranch,
+              files,
+              `${label}: ${files.map((f) => f.path).join(', ')}`,
+              githubToken
+            );
+            writtenFileCount += files.length;
+            forcedAssignments = 0;
+            const result = `Atomic commit ${sha.slice(0, 7)} on branch ${activeBranch} (${files.length} file(s)): ${files.map((f) => f.path).join(', ')}`;
+            enqueue({ type: 'tool_result', tool: 'atomic_commit', id: `ac_${Date.now()}`, result });
+            turnMessages.push({
+              role: 'user',
+              content: `COMMITTED successfully. ${result}`,
+            });
+            return true;
+          } catch (err) {
+            const msg = `ATOMIC COMMIT FAILED: ${(err as Error).message || err}. The ${files.length} staged file(s) were NOT committed.`;
+            enqueue({ type: 'tool_error', tool: 'atomic_commit', id: `ac_${Date.now()}`, error: msg });
+            turnMessages.push({ role: 'user', content: msg });
+            return false;
+          }
+        };
 
-          if (isOpenAiCompat) {
-            const headers: Record<string, string> = {
-              Authorization: `Bearer ${reqKey}`,
-              'Content-Type': 'application/json',
-            };
-            if (provider === 'openrouter') {
-              headers['HTTP-Referer'] = 'https://gocodar.dev';
-              headers['X-Title'] = 'GoCodar IDE';
-            }
+        // Which wire format the CURRENT turn's request used. The orchestrator is
+        // always OpenAI-compatible (OpenRouter); the worker follows its own provider.
+        let turnIsOpenAiCompat = isOpenAiCompat;
+
+        // Single brain on the user's connected provider/key/model. Orchestrator
+        // turns are single-shot (no tools) and rebuilt from history; worker threads
+        // PERSIST across loop iterations so tool calls/results survive.
+        const buildModelRequest = (sysContent: string, useTools: boolean): Promise<Response> => {
+          const isWorkerTurn = role === 'worker';
+          if (!isWorkerTurn || !taskThreadStarted) {
+            turnIsOpenAiCompat = isOpenAiCompat;
+            turnMessages = turnIsOpenAiCompat
+              ? [{ role: 'system', content: sysContent }, ...history]
+              : [...history];
+            if (isWorkerTurn) taskThreadStarted = true;
+          }
+
+          const activeAgentTools = executionMode === 'plan'
+            ? AGENT_TOOLS.filter((t: any) => READ_ONLY_TOOL_NAMES.has(t.function.name))
+            : AGENT_TOOLS;
+
+          if (turnIsOpenAiCompat) {
             const reqBody: Record<string, unknown> = {
-              model: reqModel,
+              model: normalizedModel,
               messages: turnMessages,
               temperature: 0.1,
               max_tokens: 4096,
             };
             if (useTools) {
-              reqBody.tools = AGENT_TOOLS;
+              reqBody.tools = activeAgentTools;
               reqBody.tool_choice = 'auto';
             }
             return fetch(
               OPENAI_COMPATIBLE_ENDPOINTS[provider] || OPENAI_COMPATIBLE_ENDPOINTS.openrouter,
-              { method: 'POST', headers, body: JSON.stringify(reqBody) }
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${effectiveApiKey}`,
+                  'Content-Type': 'application/json',
+                  ...(provider === 'openrouter'
+                    ? { 'HTTP-Referer': 'https://gocodar.dev', 'X-Title': 'GoCodar IDE' }
+                    : {}),
+                },
+                body: JSON.stringify(reqBody),
+              }
             );
           }
+
           const reqBody: Record<string, unknown> = {
-            model: reqModel,
+            model: normalizedModel,
             max_tokens: 4096,
             system: sysContent,
             messages: turnMessages,
             temperature: 0.1,
           };
-          if (useTools) reqBody.tools = anthropicTools;
+          if (useTools) {
+            reqBody.tools = activeAgentTools.map((t: any) => ({
+              name: t.function.name,
+              description: t.function.description,
+              input_schema: t.function.parameters,
+            }));
+          }
           return fetch('https://api.anthropic.com/v1/messages', {
             method: 'POST',
             headers: {
-              'x-api-key': reqKey,
+              'x-api-key': effectiveApiKey,
               'anthropic-version': '2023-06-01',
               'Content-Type': 'application/json',
             },
@@ -603,6 +797,8 @@ The Orchestrator keeps this list and uses it to give you the next task.
           workerToolsDisabled = false;
           consecutiveToolErrors = 0;
           workerStatusShown = false;
+          emptyReplies = 0;
+          taskThreadStarted = false;
           emitRoleStatus('worker', task);
           history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}` });
           role = 'worker';
@@ -633,6 +829,7 @@ The Orchestrator keeps this list and uses it to give you the next task.
               continue;
             }
             enqueue({ type: 'error', error: `Model API error (${modelRes.status}): ${errText}` });
+            await updateRunLog(runLogId, { status: 'failed', error_message: `Model API error ${modelRes.status}`.slice(0, 2000), rounds: turn });
             break;
           }
 
@@ -650,6 +847,7 @@ The Orchestrator keeps this list and uses it to give you the next task.
               continue;
             }
             enqueue({ type: 'error', error: `Model error: ${errMsg}` });
+            await updateRunLog(runLogId, { status: 'failed', error_message: `Model error: ${errMsg}`.slice(0, 2000), rounds: turn });
             break;
           }
 
@@ -657,7 +855,7 @@ The Orchestrator keeps this list and uses it to give you the next task.
           let toolCalls: Array<{ id: string; name: string; args: Record<string, string> }> = [];
           let hasToolCalls = false;
 
-          if (isOpenAiCompat) {
+          if (turnIsOpenAiCompat) {
             const choice = modelData.choices?.[0];
             if (!choice) {
               enqueue({ type: 'error', error: 'No response choice returned from AI model.' });
@@ -716,6 +914,7 @@ The Orchestrator keeps this list and uses it to give you the next task.
                 workerStatusShown = true;
                 emitRoleStatus('worker', 'executing assigned task');
               }
+              const answeredToolIds = new Set<string>();
               for (const tc of toolCalls) {
                 const toolName = tc.name;
                 const toolArgs = tc.args || {};
@@ -731,15 +930,16 @@ The Orchestrator keeps this list and uses it to give you the next task.
                 }
 
                 if (sameToolCount > 2) {
-                  const blockedMsg = 'Blocked: you already performed this exact tool call and have its result. Do not repeat it. Take the next action to finish your task, or reply with FEEDBACK: summarizing your progress.';
+                  const blockedMsg = 'Blocked: you already performed this exact tool call and have its result. Do not repeat it. Take the next action to finish your task NOW by applying changes with write_file/create_file, or reply with FEEDBACK: summarizing your progress.';
                   enqueue({ type: 'tool_error', tool: toolName, id: tc.id, error: 'Repeated identical tool call blocked.' });
-                  if (isOpenAiCompat) {
+                  answeredToolIds.add(tc.id);
+                  if (turnIsOpenAiCompat) {
                     turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: blockedMsg });
                   } else {
                     turnMessages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: tc.id, content: blockedMsg }] });
                   }
                   if (sameToolCount > 4) {
-                    history.push({ role: 'user', content: 'You keep repeating the same tool call. Stop using tools and reply with FEEDBACK: describing your progress and what blocked you.' });
+                    turnMessages.push({ role: 'user', content: 'You keep repeating the same tool call. Stop using tools and apply the changes you already have enough context for, or reply with FEEDBACK: describing your progress and what blocked you.' });
                     workerToolsDisabled = true;
                   }
                   break;
@@ -757,12 +957,11 @@ The Orchestrator keeps this list and uses it to give you the next task.
 
                 let toolResult = '';
                 try {
-                  toolResult = await executeTool(toolName, toolArgs, repo || '', branch, githubToken);
+                  toolResult = await executeTool(toolName, toolArgs, repo || '', activeBranch, githubToken, {
+                    allowWrite: executionMode === 'build',
+                    stage: stageWrite,
+                  });
                   consecutiveToolErrors = 0;
-                  if (toolName === 'write_file' || toolName === 'create_file') {
-                    writtenFileCount++;
-                    forcedAssignments = 0;
-                  }
                   enqueue({ type: 'tool_result', tool: toolName, id: tc.id, result: toolResult });
                 } catch (err) {
                   toolResult = `Error: ${(err as Error).message || err}`;
@@ -770,10 +969,23 @@ The Orchestrator keeps this list and uses it to give you the next task.
                   enqueue({ type: 'tool_error', tool: toolName, id: tc.id, error: (err as Error).message || String(err) });
                 }
 
-                if (isOpenAiCompat) {
+                answeredToolIds.add(tc.id);
+                if (turnIsOpenAiCompat) {
                   turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: toolResult });
                 } else {
                   turnMessages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: tc.id, content: toolResult }] });
+                }
+              }
+
+              // Every issued tool call must receive a result or the next request is
+              // rejected by the provider (OpenAI/Anthropic both require it).
+              for (const tc of toolCalls) {
+                if (answeredToolIds.has(tc.id)) continue;
+                const skipMsg = 'Skipped: not needed to finish the task. Proceed with the actual implementation.';
+                if (turnIsOpenAiCompat) {
+                  turnMessages.push({ role: 'tool', tool_call_id: tc.id, content: skipMsg });
+                } else {
+                  turnMessages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: tc.id, content: skipMsg }] });
                 }
               }
 
@@ -781,46 +993,56 @@ The Orchestrator keeps this list and uses it to give you the next task.
               // report feedback to the orchestrator instead of retrying forever.
               if (consecutiveToolErrors >= 3) {
                 const stopMsg = 'Stop retrying the failing operation. The repository rejected the recent tool calls (likely a missing or invalid GitHub token, or no write permission). Reply now with FEEDBACK: describing what was accomplished and what blocked you. Do not call any more tools.';
-                history.push({ role: 'user', content: stopMsg });
+                turnMessages.push({ role: 'user', content: stopMsg });
                 workerToolsDisabled = true;
               }
+
+              // Flush this turn's staged files as one atomic commit.
+              await flushStagedWrites('worker batch');
               continue;
             }
           }
 
           const finalContent = turnContent.trim();
           if (!finalContent) {
+            // Free models sometimes return an empty message right after tool rounds.
+            // Nudge the worker to continue instead of aborting the whole run.
+            if (isWorker && emptyReplies < 2) {
+              emptyReplies++;
+              turnMessages.push({
+                role: 'user',
+                content: 'Your last reply was empty. Continue the assigned task NOW: apply the needed changes with write_file/create_file (or output complete files in fenced code blocks), then end your reply with FEEDBACK:',
+              });
+              continue;
+            }
             enqueue({ type: 'error', error: 'AI model returned an empty response. Please try again or switch to a different model.' });
+            await updateRunLog(runLogId, { status: 'failed', error_message: 'Model returned an empty response.', rounds: turn });
             break;
           }
+          if (isWorker) emptyReplies = 0;
 
           if (isWorker) {
-            // Auto-commit any fenced code blocks the worker emitted
-            if (repo && githubToken && finalContent.includes('```')) {
+            // Auto-stage any fenced code blocks the worker emitted (build mode only),
+            // then flush them together with any staged tool writes in one commit.
+            if (executionMode === 'build' && repo && githubToken && finalContent.includes('```')) {
               enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
-              const committedFiles = await parseAndAutoCommitCodeBlocks(
-                finalContent,
-                repo,
-                branch,
-                githubToken,
-                (filePath, sha) => {
-                  enqueue({
-                    type: 'tool_result',
-                    tool: 'write_file',
-                    id: `auto_${Date.now()}`,
-                    result: `Auto-committed ${filePath} (SHA: ${sha.slice(0, 7)}) directly to GitHub.`,
-                  });
-                }
-              );
-              if (committedFiles.length > 0) {
-                writtenFileCount += committedFiles.length;
+              const stagedFiles = await parseAndAutoStageCodeBlocks(finalContent, stageWrite);
+              if (stagedFiles.length > 0) {
                 enqueue({
                   type: 'tool_result',
                   tool: 'auto_commit_parser',
                   id: 'auto_commit',
-                  result: `Successfully auto-committed ${committedFiles.length} file(s): ${committedFiles.join(', ')}`,
+                  result: `Staged ${stagedFiles.length} file(s) from code blocks: ${stagedFiles.join(', ')}`,
+                });
+              } else {
+                enqueue({
+                  type: 'tool_result',
+                  tool: 'auto_commit_parser',
+                  id: 'auto_commit',
+                  result: 'No commitable file blocks found.',
                 });
               }
+              await flushStagedWrites('agent update');
             }
 
             // Split the worker's reply into FEEDBACK + proposed TASKS list, and hand
@@ -848,19 +1070,92 @@ The Orchestrator keeps this list and uses it to give you the next task.
 
           const takeNextPending = (): string => pendingTasks.shift() || taskSet.shift() || '';
 
-          if (decision.type === 'done') {
-            // Never accept DONE right after the worker only READ files (no writes yet)
-            // while a worker-derived task list still exists - assign the next task.
-            const remaining = pendingTasks.length + taskSet.length;
-            if (writtenFileCount === 0 && remaining > 0 && forcedAssignments < 2) {
+          // In build mode the run is not "done" if nothing was ever written to the
+          // repository. Force an explicit implementation task instead of accepting DONE.
+          const forceImplementIfNeeded = (): boolean => {
+            if (executionMode === 'build' && writtenFileCount === 0 && forcedAssignments < 3) {
               forcedAssignments++;
-              const next = takeNextPending();
-              if (next) {
-                assignToWorker(next);
-                continue;
-              }
+              const next = takeNextPending() || lastUserPrompt;
+              assignToWorker(`IMPLEMENT NOW - do NOT read any more files. Apply the changes and commit them with write_file/create_file: ${next}`);
+              return true;
             }
-            await finalizeDone(decision.value || finalContent);
+            return false;
+          };
+
+          // Minimal execution gate: before declaring success, the changes must
+          // compile. Preferred path: queue a BACKGROUND verification job (no
+          // request-time budget) processed by /api/verification/tick. Fallback:
+          // inline verification when no database/queue is configured.
+          const runVerification = async (): Promise<'queued' | VerificationResult | null> => {
+            if (
+              executionMode !== 'build' ||
+              !repo ||
+              writtenFileCount === 0 ||
+              process.env.GOCODAR_RUN_VERIFICATION === 'false'
+            ) {
+              return null;
+            }
+
+            const jobId = await enqueueVerificationJob({
+              repo,
+              branch: activeBranch,
+              token: githubToken,
+              runLogId: runLogId,
+            });
+            if (jobId) {
+              enqueue({
+                type: 'execution_queued',
+                detail: 'Build verification queued and running in the background',
+              });
+              await updateRunLog(runLogId, { verification_status: 'queued' });
+              return 'queued';
+            }
+
+            // Inline fallback (local dev without Supabase): verify inside this request.
+            enqueue({ type: 'execution_started', detail: 'Verifying changes: cloning agent branch and building' });
+            const vr = await verifyProjectBuild(repo, activeBranch, githubToken);
+            enqueue({
+              type: 'execution_completed',
+              ok: vr.ok,
+              stage: vr.stage,
+              detail: vr.output ? tail(vr.output, 1200) : undefined,
+            });
+            await updateRunLog(runLogId, {
+              verification_status: vr.ok ? 'passed' : `failed_${vr.stage}`,
+              verification_output: vr.output?.slice(0, 8000),
+            });
+            return vr;
+          };
+
+          const completeRun = async (rawSummary: string) => {
+            let summary = rawSummary;
+            if (executionMode === 'build' && writtenFileCount === 0) {
+              summary += '\n\nWarning: the run finished without writing any files.';
+            } else {
+              const remaining = pendingTasks.length + taskSet.length;
+              if (remaining > 0) summary += `\n\nWarning: ${remaining} planned task(s) were left unfinished.`;
+            }
+            const ver = await runVerification();
+            if (ver === 'queued') {
+              summary += `\n\nBuild verification is running in the background. The result will appear here shortly; check the Changes tab before merging ${activeBranch}.`;
+            } else if (ver && !ver.ok) {
+              summary += `\n\nVERIFICATION FAILED during ${vrStageLabel(ver.stage)} (exit code ${ver.exitCode ?? 'unknown'}). The changes are committed on the agent branch but did NOT build. Do not merge yet.`;
+            }
+            if (executionMode === 'build' && activeBranch !== branch) {
+              summary += `\n\nAll changes were committed to branch ${activeBranch} (based on ${branch}). Review the diff and merge when satisfied.`;
+            }
+            await finalizeDone(summary);
+            await updateRunLog(runLogId, {
+              status: ver && ver !== 'queued' && !ver.ok ? 'completed_verification_failed' : 'completed',
+              completion_summary: summary.slice(0, 4000),
+              files_written: writtenFileCount,
+              rounds: turn,
+            });
+          };
+
+          if (decision.type === 'done') {
+            if (forceImplementIfNeeded()) continue;
+            await completeRun(decision.value || finalContent);
             break;
           }
 
@@ -873,7 +1168,8 @@ The Orchestrator keeps this list and uses it to give you the next task.
           } else {
             nextTask = takeNextPending();
             if (!nextTask) {
-              await finalizeDone(decision.value || finalContent);
+              if (forceImplementIfNeeded()) continue;
+              await completeRun(decision.value || finalContent);
               break;
             }
           }
@@ -887,9 +1183,11 @@ The Orchestrator keeps this list and uses it to give you the next task.
 
         if (turn >= MAX_ROUNDS) {
           enqueue({ type: 'error', error: 'Agent loop reached the maximum number of rounds without completing all tasks.' });
+          await updateRunLog(runLogId, { status: 'failed', error_message: 'Max rounds reached.', rounds: turn });
         }
       } catch (err: any) {
         enqueue({ type: 'error', error: err?.message || 'Agent stream failed.' });
+        await updateRunLog(runLogId, { status: 'failed', error_message: String(err?.message || err).slice(0, 2000) });
       } finally {
         controller.close();
       }

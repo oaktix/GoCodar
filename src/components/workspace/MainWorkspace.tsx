@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Header } from '@/components/layout/Header';
 import { BottomNav, TabType } from '@/components/layout/BottomNav';
 import { ChatView } from '@/components/agent/ChatView';
+import { ChangesReviewPanel } from '@/components/agent/ChangesReviewPanel';
 import { MobileEditor } from '@/components/editor/MobileEditor';
 import { MemoryViewer } from '@/components/memory/MemoryViewer';
 import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
@@ -105,7 +106,12 @@ export function MainWorkspace() {
           {activeTab === 'chat' && <ChatView />}
           {activeTab === 'files' && <MobileEditor />}
           {activeTab === 'memory' && <MemoryViewer />}
-          {activeTab === 'git' && <GitDeployPanel />}
+          {activeTab === 'git' && (
+            <div className="divide-y divide-white/10">
+              <ChangesReviewPanel />
+              <GitDeployPanel />
+            </div>
+          )}
           {activeTab === 'deploy' && <DeploymentCenterPanel />}
           {activeTab === 'settings' && (
             <div className="p-4 space-y-6">
@@ -123,12 +129,9 @@ export function MainWorkspace() {
             <ChatView />
           </div>
           <div className="w-1/2 h-full flex flex-col divide-y divide-white/10 overflow-y-auto">
-            <div className="h-1/2">
-              <MobileEditor />
-            </div>
-            <div className="h-1/2">
-              <MemoryViewer />
-            </div>
+            <ChangesReviewPanel />
+            <MobileEditor />
+            <MemoryViewer />
           </div>
         </div>
       </main>

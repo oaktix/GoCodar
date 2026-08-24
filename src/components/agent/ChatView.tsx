@@ -75,6 +75,50 @@ export function ChatView() {
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const pendingToolCallsRef = useRef<Record<string, { tool: string; args: Record<string, any> }>>({});
+  const activeRunIdRef = useRef<string | null>(null);
+  const verificationQueuedRef = useRef(false);
+  const verificationPollRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (verificationPollRef.current) clearInterval(verificationPollRef.current);
+    };
+  }, []);
+
+  // Background verification: poll the run log until the worker reports a result.
+  const startVerificationPolling = () => {
+    if (verificationPollRef.current) clearInterval(verificationPollRef.current);
+    let attempts = 0;
+    verificationPollRef.current = setInterval(async () => {
+      attempts++;
+      const runId = activeRunIdRef.current;
+      if (!runId || attempts > 60) {
+        if (verificationPollRef.current) clearInterval(verificationPollRef.current);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/verification/status?runId=${encodeURIComponent(runId)}`);
+        if (!res.ok) return;
+        const json = await res.json();
+        const vs = json.data?.verificationStatus;
+        if (!json.data?.available || !vs || vs === 'queued') return;
+        if (verificationPollRef.current) clearInterval(verificationPollRef.current);
+        const passed = vs === 'passed' || vs === 'skipped';
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `verify_${Date.now()}`,
+            sender: 'agent' as const,
+            content: passed
+              ? 'Background build verification passed. Your changes are ready to merge in the Changes tab.'
+              : `Background build verification FAILED (${vs}). Review it in the Changes tab or ask the agent to fix it.${json.data.outputPreview ? `\n\n${json.data.outputPreview}` : ''}`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            status: passed ? ('done' as const) : ('error' as const),
+          },
+        ]);
+      } catch {}
+    }, 5000);
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined' && messages.length > 0) {
@@ -242,6 +286,7 @@ export function ChatView() {
         signal: controller.signal,
         body: JSON.stringify({
           messages: history,
+          mode: modeToUse,
           provider: user?.aiProvider || 'openrouter',
           model: user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
           apiKey: aiKey || '',
@@ -394,6 +439,12 @@ export function ChatView() {
                   };
                 })
               );
+            } else if (event.type === 'run_info') {
+              activeRunIdRef.current = event.run_log_id || null;
+              if (event.agent_branch) setActiveToolStatus(`Working on branch ${event.agent_branch}`);
+            } else if (event.type === 'execution_queued') {
+              verificationQueuedRef.current = true;
+              setActiveToolStatus('Build verification queued (running in background)...');
             } else if (event.type === 'error') {
               streamFailed = true;
               setActiveToolStatus('');
@@ -431,6 +482,13 @@ export function ChatView() {
         })
       );
     } finally {
+      // Kick the background verification worker once (harmless no-op when a
+      // dedicated worker or cron is deployed), then poll for its result.
+      if (verificationQueuedRef.current && activeRunIdRef.current) {
+        fetch('/api/verification/tick', { method: 'POST' }).catch(() => {});
+        startVerificationPolling();
+        verificationQueuedRef.current = false;
+      }
       setIsProcessing(false);
       setActiveToolStatus('');
       abortControllerRef.current = null;

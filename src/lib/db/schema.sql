@@ -87,6 +87,45 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Agent Run Logs (streaming-route persistence; no workspace entity yet)
+CREATE TABLE IF NOT EXISTS agent_run_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    provider VARCHAR(50),
+    model VARCHAR(255),
+    mode VARCHAR(20) NOT NULL DEFAULT 'build', -- plan | build
+    status VARCHAR(50) NOT NULL DEFAULT 'running', -- running | completed | completed_verification_failed | failed
+    repo VARCHAR(300),
+    base_branch VARCHAR(255),
+    agent_branch VARCHAR(255),
+    request_text TEXT,
+    completion_summary TEXT,
+    error_message TEXT,
+    files_written INTEGER DEFAULT 0,
+    verification_status VARCHAR(50) DEFAULT 'not_run', -- not_run | queued | passed | failed_clone | failed_install | failed_build | skipped
+    verification_output TEXT,
+    rounds INTEGER
+);
+
+-- Verification Jobs (background build-verification queue; consumed by /api/verification/tick)
+CREATE TABLE IF NOT EXISTS verification_jobs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    run_log_id UUID, -- references agent_run_logs(id) logically (no FK: best-effort persistence)
+    repo VARCHAR(300) NOT NULL,
+    agent_branch VARCHAR(255) NOT NULL,
+    github_token_encrypted TEXT, -- AES-256-GCM; worker decrypts for private-repo clones
+    status VARCHAR(30) NOT NULL DEFAULT 'queued', -- queued | claimed | passed | failed | error
+    claimed_at TIMESTAMP WITH TIME ZONE,
+    completed_at TIMESTAMP WITH TIME ZONE,
+    result_ok BOOLEAN,
+    result_stage VARCHAR(50),
+    result_output TEXT,
+    attempts INTEGER DEFAULT 0
+);
+
 -- Plans definition
 CREATE TABLE IF NOT EXISTS plans (
     id VARCHAR(50) PRIMARY KEY, -- free, builder, pro, team
