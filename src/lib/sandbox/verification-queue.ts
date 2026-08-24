@@ -52,14 +52,18 @@ export async function enqueueVerificationJob(input: {
 /**
  * Atomically claims the oldest queued job. The conditional update acts as the
  * lock: if two workers race, only one update matches and returns rows.
+ *
+ * Jobs stuck in `claimed` for over 10 minutes (worker died mid-run, e.g.
+ * function timeout) are reclaimed so nothing is stranded.
  */
 export async function claimNextVerificationJob(): Promise<VerificationJob | null> {
   if (!hasDb()) return null;
   try {
+    const staleCutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     const { data: candidates, error: selectErr } = await platformSupabaseAdmin
       .from(VERIFICATION_JOBS_TABLE)
       .select('id, run_log_id, repo, agent_branch, status, github_token_encrypted, attempts')
-      .eq('status', 'queued')
+      .or(`status.eq.queued,and(status.eq.claimed,claimed_at.lt.${staleCutoff})`)
       .order('created_at', { ascending: true })
       .limit(1);
     if (selectErr) throw selectErr;
@@ -70,7 +74,7 @@ export async function claimNextVerificationJob(): Promise<VerificationJob | null
       .from(VERIFICATION_JOBS_TABLE)
       .update({ status: 'claimed', claimed_at: new Date().toISOString(), attempts: (candidate.attempts || 0) + 1 })
       .eq('id', candidate.id)
-      .eq('status', 'queued')
+      .eq('status', candidate.status)
       .select('id, run_log_id, repo, agent_branch, status, github_token_encrypted, attempts');
     if (claimErr) throw claimErr;
     const row = claimed?.[0] as VerificationJob | undefined;

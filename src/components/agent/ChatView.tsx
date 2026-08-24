@@ -97,6 +97,11 @@ export function ChatView() {
         return;
       }
       try {
+        // Self-healing: if the previous tick invocation died (timeout/crash),
+        // re-fire it roughly every 30s while the job is still queued.
+        if (attempts % 6 === 0) {
+          fetch('/api/verification/tick', { method: 'POST' }).catch(() => {});
+        }
         const res = await fetch(`/api/verification/status?runId=${encodeURIComponent(runId)}`);
         if (!res.ok) return;
         const json = await res.json();
