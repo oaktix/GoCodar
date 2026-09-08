@@ -417,23 +417,45 @@ export function ChatView() {
                   };
                 })
               );
-} else if (event.type === 'done') {
+            } else if (event.type === 'plan_ready') {
+              const incomingTasks = (event.tasks || []).map((t: string, idx: number) => ({
+                id: String(idx + 1),
+                description: t,
+                status: 'pending' as const,
+              }));
+
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  return {
+                    ...msg,
+                    planSteps: incomingTasks.length > 0 ? incomingTasks : msg.planSteps,
+                  };
+                })
+              );
+            } else if (event.type === 'done') {
               setActiveToolStatus('');
 
               setMessages((prev) =>
                 prev.map((msg) => {
                   if (msg.id !== agentMsgId) return msg;
 
-                  let planSteps: PlanStep[] = [];
-                  if (modeToUse === 'plan' && msg.content.includes('1.')) {
-                    planSteps = msg.content
+                  let planSteps: PlanStep[] = msg.planSteps || [];
+                  if (modeToUse === 'plan' && (!planSteps || planSteps.length === 0)) {
+                    const extracted = msg.content
                       .split('\n')
-                      .filter((l) => /^\d+\.\s*/.test(l.trim()))
+                      .map((l) => l.trim())
+                      .filter((l) => /^(?:[-*]|\d+[.)]|TASK\b)/i.test(l))
                       .map((l, idx) => ({
                         id: String(idx + 1),
-                        description: l.trim().replace(/^\d+\.\s*/, ''),
+                        description: l.replace(/^(?:TASK\s*\d*\s*[:)>\-]\s*|[-*]\s*|\d+[.)]\s*)/i, '').trim(),
                         status: 'pending' as const,
-                      }));
+                      }))
+                      .filter((s) => s.description.length > 0);
+
+                    if (extracted.length > 0) {
+                      planSteps = extracted.slice(0, 8);
+                    }
                   }
 
                   return {
@@ -688,24 +710,66 @@ export function ChatView() {
               )}
 
               {/* Implementation Plan */}
-              {m.planSteps && m.planSteps.length > 0 && !m.planApproved && (
-                <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-2">
-                  <div className="text-blue-300 font-sans text-xs font-medium">Implementation Plan Ready</div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setExecutionMode('build');
-                      const newRequest = prompt('Enter build instructions:');
-                      if (newRequest) handleSend(newRequest, 'build');
-                    }}
-                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-medium text-xs shadow-lg transition flex items-center justify-center gap-2"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                    Proceed
-                  </button>
+              {m.planSteps && m.planSteps.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-blue-300 font-sans text-xs font-semibold flex items-center gap-1.5">
+                      <svg className="w-4 h-4 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                      </svg>
+                      Implementation Plan Tasks ({m.planSteps.length})
+                    </div>
+                    {m.planApproved && (
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium">
+                        Approved & Executing
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5 p-2 rounded-xl bg-black/40 border border-white/10">
+                    {m.planSteps.map((step, sIdx) => (
+                      <div key={step.id || sIdx} className="flex items-start gap-2 text-[11px] font-mono py-1 px-1.5 rounded hover:bg-white/5 transition">
+                        <span className="text-blue-400 font-bold shrink-0">{sIdx + 1}.</span>
+                        <span className="text-white/80 leading-snug flex-1">{step.description}</span>
+                        <span className="text-[10px] uppercase font-sans text-white/40 shrink-0">
+                          {step.status === 'completed' ? (
+                            <span className="text-emerald-400 font-medium">Done</span>
+                          ) : step.status === 'in_progress' ? (
+                            <span className="text-blue-400 font-medium animate-pulse">Running</span>
+                          ) : (
+                            <span>Pending</span>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {!m.planApproved && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        // Mark plan as approved in UI
+                        setMessages((prev) =>
+                          prev.map((msg) =>
+                            msg.id === m.id ? { ...msg, planApproved: true } : msg
+                          )
+                        );
+                        setExecutionMode('build');
+
+                        // Construct autonomous build instructions carrying over the exact tasks
+                        const taskInstructions = (m.planSteps || []).map((s, i) => `${i + 1}. ${s.description}`).join('\n');
+                        const buildPrompt = `Execute the approved implementation plan tasks:\n${taskInstructions}`;
+                        handleSend(buildPrompt, 'build');
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-medium text-xs shadow-lg transition flex items-center justify-center gap-2 cursor-pointer border border-blue-400/30"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      Approve & Execute Plan
+                    </button>
+                  )}
                 </div>
               )}
             </div>

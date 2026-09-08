@@ -566,18 +566,25 @@ USER REQUEST:
 ${lastUserPrompt}
 
 Rules:
-- Turn 1: output a PLAN with a task set for the whole request (up to 5 small, concrete tasks in dependency order - read context first, then small changes, then integrate).
+- Turn 1:
+  ${executionMode === 'plan'
+    ? `In PLAN MODE: Inspect necessary files first. Output a PLAN with research tasks (up to 4 small tasks like "Read existing components" or "Inspect router config").`
+    : `In BUILD MODE: Output a PLAN with concrete implementation tasks (up to 6 small, actionable steps in dependency order - e.g. "Create src/components/Button.tsx", "Update src/App.tsx"). If the user provided an approved plan, follow its steps.`}
 - Later turns: the Worker's previous FEEDBACK appears in the conversation. Evaluate it, then assign the NEXT task, or finish.
 - IMPORTANT: when the Worker has READ files it will reply with a TASKS list (the concrete remaining work it derived from the file contents). KEEP that list - treat it as the authoritative task set. Assign tasks from it one at a time, starting with the first unfinished task, and do not declare DONE while it still has unfinished tasks.
-- Only reply DONE when the Worker's latest FEEDBACK confirms real files were written/committed. If the Worker only READ files, assign an explicit "IMPLEMENT NOW ..." task instead of DONE.
+- In BUILD MODE: Only reply DONE when the Worker's latest FEEDBACK confirms real files were written/committed. If the Worker only READ files, assign an explicit "IMPLEMENT NOW ..." task instead of DONE. Never stop after reading files in BUILD mode.
+- In PLAN MODE: When all relevant files have been inspected, conclude with DONE whose value is the COMPLETE Implementation Plan formatted with:
+  # Implementation Plan
+  ## Proposed Changes
+  1. [Specific file action]
+  2. [Specific file action]
+  3. [Verification step]
+  DO NOT write code yet in PLAN MODE.
 - Reply with EXACTLY ONE line starting with a prefix:
   PLAN: task1 | task2 | task3
-  TASK: <one specific task for the Worker, e.g. "Create src/components/Button.tsx with a primary variant using the existing design tokens">
-  DONE: <short summary of what was accomplished>
-- Never write code, never describe a plan at length, never output anything except the single prefixed line.
-${executionMode === 'plan'
-? `MODE: PLAN (read-only run). No code will be written. Assign research/analysis tasks that gather everything needed to implement "${lastUserPrompt.slice(0, 200)}". When research is complete, reply DONE whose value is the COMPLETE implementation plan: numbered steps, exact files to create/modify, key code decisions, and verification steps.`
-: ''}`;
+  TASK: <one specific task for the Worker, e.g. "Create src/components/Button.tsx with a primary variant">
+  DONE: <Implementation plan or accomplishment summary>
+- Never write code, never describe a plan at length outside of DONE, never output anything except the single prefixed line.`;
 
         const workerSystem = `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
 
@@ -585,23 +592,20 @@ ${contextBlock}
 CRITICAL EXECUTION RULES:
 1. When the task requires understanding existing code, read the relevant files FIRST with read_file / list_files / search_code.
 2. Apply changes with the write_file or create_file tools (they commit directly to GitHub). Always write complete files, never partial snippets.
-3. If tool calls are unavailable, output each file as a fenced code block whose first line is a comment with its path:
+3. If tool calls are unavailable in BUILD MODE, output each file as a fenced code block whose first line is a comment with its path:
 \`\`\`typescript
 // path/to/file.tsx
 ...full code...
 \`\`\`
 4. When done, reply on a new line: FEEDBACK: <1-2 sentences on what you did and whether it succeeded or what blocked you>
-5. After you have READ files (used read_file / list_files / search_code), you MUST end your reply with the concrete remaining work derived from what you read, one per line, like:
-TASKS:
-1. Create src/components/Button.tsx with a primary variant using the existing design tokens
-2. Update src/App.tsx to import and use Button
-3. ...
-The Orchestrator keeps this list and uses it to give you the next task.
+5. After you have READ files (used read_file / list_files / search_code):
+   - In BUILD MODE: You MUST immediately apply the changes with write_file/create_file in this working session. Reading without writing is a failed task. End your reply with concrete remaining TASKS.
+   - In PLAN MODE: End your reply with TASKS derived from your analysis so the Orchestrator can formulate the final plan.
 6. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.
-7. NEVER finish after only reading files. Once you have enough context, IMMEDIATELY apply the changes with write_file/create_file in this same working session. Reading without writing is a failed task.
-8. TASKS items must be concrete write/integrate actions - never "read/explore X" entries.
+7. In BUILD MODE: NEVER finish after only reading files. Once you have enough context, IMMEDIATELY apply the changes with write_file/create_file.
+8. TASKS items must be concrete actions.
 ${executionMode === 'plan'
-? `PLAN MODE: You have NO write access (write_file/create_file are disabled). Investigate with read_file/list_files/search_code only. FEEDBACK reports findings and analysis; TASKS lists remaining research. Be exhaustive so the plan is precise.`
+? `PLAN MODE: You have NO write access (write_file/create_file are disabled). Investigate with read_file/list_files/search_code only. FEEDBACK reports findings and analysis; TASKS lists remaining research or proposed implementation steps.`
 : ''}`;
 
         // ── One brain, two hats ─────────────────────────────────────────────────
@@ -654,6 +658,15 @@ ${executionMode === 'plan'
         let role: 'orchestrator' | 'worker' = 'orchestrator';
         let taskSet: string[] = [];
         let pendingTasks: string[] = [];
+
+        // If in BUILD mode and user sent an approved plan or numbered task list, preload tasks
+        if (executionMode === 'build' && lastUserPrompt) {
+          const preloaded = extractTaskList(lastUserPrompt);
+          if (preloaded.length > 0) {
+            pendingTasks = preloaded;
+          }
+        }
+
         let writtenFileCount = 0;
         let forcedAssignments = 0;
         let workerToolsDisabled = false;
@@ -1144,6 +1157,15 @@ ${executionMode === 'plan'
             if (executionMode === 'build' && activeBranch !== branch) {
               summary += `\n\nAll changes were committed to branch ${activeBranch} (based on ${branch}). Review the diff and merge when satisfied.`;
             }
+            if (executionMode === 'plan') {
+              const extractedPlanTasks = extractTaskList(summary);
+              enqueue({
+                type: 'plan_ready',
+                summary,
+                tasks: extractedPlanTasks.length > 0 ? extractedPlanTasks : ['Review proposed architecture', 'Execute implementation in Build Mode'],
+              });
+            }
+
             await finalizeDone(summary);
             await updateRunLog(runLogId, {
               status: ver && ver !== 'queued' && !ver.ok ? 'completed_verification_failed' : 'completed',
