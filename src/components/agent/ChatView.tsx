@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { subscribeToPushNotifications } from '@/lib/notifications/push-service';
+import { subscribeToPushNotifications, sendLocalNotification } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
@@ -109,6 +109,15 @@ export function ChatView() {
         if (!json.data?.available || !vs || vs === 'queued') return;
         if (verificationPollRef.current) clearInterval(verificationPollRef.current);
         const passed = vs === 'passed' || vs === 'skipped';
+        try {
+          sendLocalNotification(
+            passed ? 'Build Verification Passed' : 'Build Verification Failed',
+            passed
+              ? 'Your project build succeeded in the background. Ready to merge.'
+              : 'Background project build failed. Click to view the error.',
+            '/app'
+          );
+        } catch {}
         setMessages((prev) => [
           ...prev,
           {
@@ -282,6 +291,7 @@ export function ChatView() {
 
     history.push({ role: 'user', content: `[Mode: ${modeToUse.toUpperCase()}]\n${userPrompt}` });
 
+    let streamFailed = false;
     try {
       const aiKey = retrieveAiKey();
 
@@ -308,7 +318,6 @@ export function ChatView() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let streamFailed = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -386,11 +395,22 @@ export function ChatView() {
 
               setMessages((prev) =>
                 prev.map((msg) => {
-                  if (msg.id !== agentMsgId) return msg;
+                  // If worker completed a task, mark matching/current plan step as completed
+                  let updatedPlanSteps = msg.planSteps;
+                  if (event.tool === 'worker_ai' && msg.planSteps && msg.planSteps.length > 0) {
+                    const firstIncomplete = msg.planSteps.findIndex(s => s.status !== 'completed');
+                    if (firstIncomplete >= 0) {
+                      updatedPlanSteps = msg.planSteps.map((s, idx) =>
+                        idx === firstIncomplete ? { ...s, status: 'completed' as const } : s
+                      );
+                    }
+                  }
+
+                  if (msg.id !== agentMsgId && !updatedPlanSteps) return msg;
                   const tools = (msg.tools || []).map((t) =>
                     t.id === event.id ? { ...t, status: 'done' as const, result: event.result } : t
                   );
-                  return { ...msg, tools };
+                  return { ...msg, tools: msg.id === agentMsgId ? tools : msg.tools, planSteps: updatedPlanSteps || msg.planSteps };
                 })
               );
             } else if (event.type === 'tool_error') {
@@ -415,6 +435,35 @@ export function ChatView() {
                     content: msg.content + cleanChunk,
                     status: 'thinking',
                   };
+                })
+              );
+            } else if (event.type === 'task_started') {
+              const taskIdx = (event.taskIndex || 1) - 1;
+              setActiveToolStatus(`Working on Task ${event.taskIndex} of ${event.totalTasks}: ${event.task}`);
+
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (!msg.planSteps || msg.planSteps.length === 0) return msg;
+                  const updated = msg.planSteps.map((step, idx) => {
+                    if (idx === taskIdx) return { ...step, status: 'in_progress' as const };
+                    if (idx < taskIdx) return { ...step, status: 'completed' as const };
+                    return step;
+                  });
+                  return { ...msg, planSteps: updated };
+                })
+              );
+            } else if (event.type === 'task_completed') {
+              const taskIdx = (event.taskIndex || 1) - 1;
+              setActiveToolStatus(`Completed Task ${event.taskIndex} of ${event.totalTasks}`);
+
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (!msg.planSteps || msg.planSteps.length === 0) return msg;
+                  const updated = msg.planSteps.map((step, idx) => {
+                    if (idx <= taskIdx) return { ...step, status: 'completed' as const };
+                    return step;
+                  });
+                  return { ...msg, planSteps: updated };
                 })
               );
             } else if (event.type === 'plan_ready') {
@@ -496,6 +545,7 @@ export function ChatView() {
         if (streamFailed) break;
       }
     } catch (err: any) {
+      streamFailed = true;
       if (err.name === 'AbortError') return;
 
       setMessages((prev) =>
@@ -516,6 +566,22 @@ export function ChatView() {
         startVerificationPolling();
         verificationQueuedRef.current = false;
       }
+      // Send notification if app is in background/minimized or permission is granted
+      if (!streamFailed) {
+        const isHidden = typeof document !== 'undefined' && document.hidden;
+        const notifTitle = modeToUse === 'plan' ? 'Implementation Plan Ready' : 'Build Completed';
+        const notifBody = modeToUse === 'plan'
+          ? 'GoCodar AI finished researching and formulated an Implementation Plan for you to review.'
+          : 'GoCodar AI finished executing and committing changes.';
+        
+        // Always trigger notification if window is minimized/hidden, or if push is enabled
+        try {
+          sendLocalNotification(notifTitle, notifBody, '/app');
+        } catch (e) {
+          console.warn('Failed to send local notification:', e);
+        }
+      }
+
       setIsProcessing(false);
       setActiveToolStatus('');
       abortControllerRef.current = null;

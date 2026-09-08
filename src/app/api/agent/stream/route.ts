@@ -806,13 +806,23 @@ ${executionMode === 'plan'
           enqueue({ type: 'done', content: summary });
         };
 
+        let currentTaskIndex = 0;
+        let totalPlanTasks = pendingTasks.length;
+
         const assignToWorker = (task: string) => {
           workerToolsDisabled = false;
           consecutiveToolErrors = 0;
           workerStatusShown = false;
           emptyReplies = 0;
           taskThreadStarted = false;
+          currentTaskIndex++;
           emitRoleStatus('worker', task);
+          enqueue({
+            type: 'task_started',
+            taskIndex: currentTaskIndex,
+            totalTasks: totalPlanTasks || currentTaskIndex,
+            task,
+          });
           history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}` });
           role = 'worker';
         };
@@ -1072,6 +1082,28 @@ ${executionMode === 'plan'
                 : feedback;
             history.push({ role: 'assistant', content: handoff });
             await streamWords(feedback);
+
+            // Flush this turn's staged files as one atomic commit.
+            await flushStagedWrites('worker batch');
+
+            if (executionMode === 'build') {
+              enqueue({
+                type: 'task_completed',
+                taskIndex: currentTaskIndex,
+                totalTasks: totalPlanTasks || currentTaskIndex,
+                feedback,
+              });
+            }
+
+            // In BUILD MODE with preloaded plan tasks: deterministically move directly
+            // to the next pending task without giving an LLM orchestrator a chance to
+            // hallucinate an early DONE!
+            if (executionMode === 'build' && pendingTasks.length > 0) {
+              const nextDirectTask = pendingTasks.shift()!;
+              assignToWorker(nextDirectTask);
+              continue;
+            }
+
             role = 'orchestrator';
             continue;
           }
@@ -1084,13 +1116,18 @@ ${executionMode === 'plan'
           const takeNextPending = (): string => pendingTasks.shift() || taskSet.shift() || '';
 
           // In build mode the run is not "done" if nothing was ever written to the
-          // repository. Force an explicit implementation task instead of accepting DONE.
+          // repository or tasks remain unfinished. Force an explicit implementation task instead of accepting DONE.
           const forceImplementIfNeeded = (): boolean => {
-            if (executionMode === 'build' && writtenFileCount === 0 && forcedAssignments < 3) {
-              forcedAssignments++;
-              const next = takeNextPending() || lastUserPrompt;
-              assignToWorker(`IMPLEMENT NOW - do NOT read any more files. Apply the changes and commit them with write_file/create_file: ${next}`);
-              return true;
+            if (executionMode === 'build') {
+              const remaining = pendingTasks.length + taskSet.length;
+              if (writtenFileCount === 0 || remaining > 0) {
+                if (forcedAssignments < 6) {
+                  forcedAssignments++;
+                  const next = takeNextPending() || lastUserPrompt;
+                  assignToWorker(`IMPLEMENT NOW - You have enough context. Modify/create the necessary files now with write_file/create_file and commit them. Task: ${next}`);
+                  return true;
+                }
+              }
             }
             return false;
           };
