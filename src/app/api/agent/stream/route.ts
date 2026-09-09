@@ -4,6 +4,7 @@ import { runCommand } from '@/lib/sandbox/runner';
 import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
+import { recordRunInMemory } from '@/app/api/runs/status/route';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -251,6 +252,30 @@ async function commitFilesAtomically(
   return newCommitSha;
 }
 
+async function getBranchCompareSummary(
+  repo: string,
+  base: string,
+  head: string,
+  token?: string
+): Promise<{ filesChanged: number; additions: number; deletions: number } | null> {
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+      { headers: await ghHeaders(token) }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const files = (data.files || []) as Array<{ additions?: number; deletions?: number }>;
+    return {
+      filesChanged: files.length,
+      additions: files.reduce((s, f) => s + (f.additions || 0), 0),
+      deletions: files.reduce((s, f) => s + (f.deletions || 0), 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
 // ── Run persistence (best-effort; never blocks or fails a run) ─────────────────
 
 interface AgentRunLogInit {
@@ -276,23 +301,28 @@ type AgentRunLogPatch = Partial<{
 const RUN_LOG_TABLE = 'agent_run_logs';
 
 async function createRunLog(init: AgentRunLogInit): Promise<string | null> {
+  const fallbackId = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  recordRunInMemory(fallbackId, { ...init, status: 'running', id: fallbackId, created_at: new Date().toISOString() });
   try {
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL) return null;
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL) return fallbackId;
     const { data, error } = await platformSupabaseAdmin
       .from(RUN_LOG_TABLE)
       .insert({ ...init, status: 'running' })
       .select('id')
       .single();
     if (error) throw error;
-    return data?.id || null;
+    const finalId = data?.id || fallbackId;
+    recordRunInMemory(finalId, { ...init, status: 'running', id: finalId, created_at: new Date().toISOString() });
+    return finalId;
   } catch (err) {
     console.warn('[RunLog] insert failed:', err);
-    return null;
+    return fallbackId;
   }
 }
 
 async function updateRunLog(id: string | null, patch: AgentRunLogPatch): Promise<void> {
   if (!id) return;
+  recordRunInMemory(id, patch);
   try {
     const { error } = await platformSupabaseAdmin.from(RUN_LOG_TABLE).update(patch).eq('id', id);
     if (error) throw error;
@@ -641,6 +671,7 @@ ${executionMode === 'plan'
           request_text: lastUserPrompt.slice(0, 4000),
         });
         runLogId = createdRunLogId;
+        await updateRunLog(runLogId, { agent_branch: activeBranch });
 
         enqueue({ type: 'run_info', mode: executionMode, base_branch: branch, agent_branch: activeBranch, run_log_id: runLogId });
 
@@ -658,12 +689,14 @@ ${executionMode === 'plan'
         let role: 'orchestrator' | 'worker' = 'orchestrator';
         let taskSet: string[] = [];
         let pendingTasks: string[] = [];
+        let preloadedPlanTasks: string[] = [];
 
         // If in BUILD mode and user sent an approved plan or numbered task list, preload tasks
         if (executionMode === 'build' && lastUserPrompt) {
           const preloaded = extractTaskList(lastUserPrompt);
           if (preloaded.length > 0) {
-            pendingTasks = preloaded;
+            pendingTasks = [...preloaded];
+            preloadedPlanTasks = [...preloaded];
           }
         }
 
@@ -801,9 +834,9 @@ ${executionMode === 'plan'
           enqueue({ type: 'tool_result', tool, id, result: label });
         };
 
-                const finalizeDone = async (summary: string) => {
+                const finalizeDone = async (summary: string, mergeData?: any) => {
           await streamWords(summary);
-          enqueue({ type: 'done', content: summary });
+          enqueue({ type: 'done', content: summary, ...(mergeData ? { mergeData } : {}) });
         };
 
         let currentTaskIndex = 0;
@@ -1073,7 +1106,13 @@ ${executionMode === 'plan'
             const parsed = parseWorkerFeedback(finalContent);
             const feedback = parsed.feedback || finalContent;
             if (parsed.tasks.length > 0) {
-              pendingTasks = parsed.tasks;
+              // Supplement pendingTasks with newly discovered tasks instead of wiping the user's plan
+              const existingSet = new Set(pendingTasks.map((t) => t.toLowerCase().trim()));
+              const newTasks = parsed.tasks.filter((t) => !existingSet.has(t.toLowerCase().trim()));
+              pendingTasks.push(...newTasks);
+              if (pendingTasks.length > totalPlanTasks) {
+                totalPlanTasks = pendingTasks.length + currentTaskIndex;
+              }
               taskSet = [];
             }
             const handoff =
@@ -1101,6 +1140,15 @@ ${executionMode === 'plan'
             if (executionMode === 'build' && pendingTasks.length > 0) {
               const nextDirectTask = pendingTasks.shift()!;
               assignToWorker(nextDirectTask);
+              continue;
+            }
+
+            // If in BUILD mode and files have NOT yet been written, do NOT return control
+            // to the orchestrator to declare done. Force worker to implement now!
+            if (executionMode === 'build' && writtenFileCount === 0 && forcedAssignments < 6) {
+              forcedAssignments++;
+              const fallbackTask = preloadedPlanTasks[currentTaskIndex] || lastUserPrompt;
+              assignToWorker(`IMPLEMENT NOW - You have read and inspected the codebase. Now modify or create the necessary files with write_file/create_file and commit them. Task: ${fallbackTask}`);
               continue;
             }
 
@@ -1203,12 +1251,32 @@ ${executionMode === 'plan'
               });
             }
 
-            await finalizeDone(summary);
+            let mergeData: {
+              baseBranch: string;
+              agentBranch: string;
+              filesChanged: number;
+              additions: number;
+              deletions: number;
+            } | null = null;
+
+            if (executionMode === 'build' && repo && activeBranch !== branch) {
+              const diffStats = await getBranchCompareSummary(repo, branch, activeBranch, githubToken);
+              mergeData = {
+                baseBranch: branch,
+                agentBranch: activeBranch,
+                filesChanged: diffStats?.filesChanged ?? writtenFileCount,
+                additions: diffStats?.additions ?? 0,
+                deletions: diffStats?.deletions ?? 0,
+              };
+            }
+
+            await finalizeDone(summary, mergeData);
             await updateRunLog(runLogId, {
               status: ver && ver !== 'queued' && !ver.ok ? 'completed_verification_failed' : 'completed',
               completion_summary: summary.slice(0, 4000),
               files_written: writtenFileCount,
               rounds: turn,
+              agent_branch: activeBranch,
             });
           };
 

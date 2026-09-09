@@ -33,6 +33,14 @@ export interface ChatMessage {
   planSteps?: PlanStep[];
   planApproved?: boolean;
   objectiveId?: string;
+  mergeInfo?: {
+    baseBranch: string;
+    agentBranch: string;
+    status: 'pending' | 'merged' | 'discarded';
+    filesChanged?: number;
+    additions?: number;
+    deletions?: number;
+  };
 }
 
 function cleanOutput(text: string): string {
@@ -172,10 +180,131 @@ export function ChatView() {
     }
   };
 
+  // Mobile Antigravity: Background Wake-Up Resume & Reconnection Listener
+  useEffect(() => {
+    const handleWakeUp = async () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      try {
+        const savedRunStr = localStorage.getItem('gocodar_active_run');
+        if (!savedRunStr) return;
+        const savedRun = JSON.parse(savedRunStr);
+        if (!savedRun.runId) return;
+
+        // Check the run status from the server
+        const res = await fetch(`/api/runs/status?runId=${encodeURIComponent(savedRun.runId)}`);
+        if (!res.ok) return;
+        const { data } = await res.json();
+        if (!data) return;
+
+        if (data.status === 'completed' || data.status === 'completed_verification_failed') {
+          // Reconcile client state: run finished while mobile app was backgrounded
+          setIsProcessing(false);
+          setActiveToolStatus('');
+          localStorage.removeItem('gocodar_active_run');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: false } }));
+          }
+
+          setMessages((prev) =>
+            prev.map((msg) => {
+              if (msg.id !== savedRun.agentMsgId) return msg;
+              return {
+                ...msg,
+                status: 'done',
+                content: data.completion_summary || msg.content || 'Completed in background.',
+                mergeInfo:
+                  savedRun.mode === 'build' && data.agent_branch && data.agent_branch !== data.base_branch
+                    ? {
+                        baseBranch: data.base_branch || 'main',
+                        agentBranch: data.agent_branch,
+                        status: 'pending',
+                        filesChanged: data.files_written,
+                      }
+                    : msg.mergeInfo,
+              };
+            })
+          );
+          showToast('Caught up with background agent progress');
+        } else if (data.status === 'failed') {
+          setIsProcessing(false);
+          setActiveToolStatus('');
+          localStorage.removeItem('gocodar_active_run');
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === savedRun.agentMsgId
+                ? { ...msg, status: 'error', content: 'Agent run failed or timed out in background.' }
+                : msg
+            )
+          );
+        }
+      } catch (err) {
+        console.warn('Wake-up reconciliation error:', err);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWakeUp);
+    window.addEventListener('focus', handleWakeUp);
+    return () => {
+      document.removeEventListener('visibilitychange', handleWakeUp);
+      window.removeEventListener('focus', handleWakeUp);
+    };
+  }, []);
+
+  const handleInlineMerge = async (msgId: string, agentBranch: string, baseBranch: string) => {
+    try {
+      showToast(`Merging ${agentBranch} into ${baseBranch}...`);
+      const token = user?.githubAccessToken;
+      const res = await fetch('/api/github/merge', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'x-github-token': token } : {}),
+        },
+        body: JSON.stringify({
+          repo: user?.selectedRepo,
+          base: baseBranch,
+          head: agentBranch,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        throw new Error(json.error?.message || 'Merge failed');
+      }
+
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === msgId && msg.mergeInfo
+            ? { ...msg, mergeInfo: { ...msg.mergeInfo, status: 'merged' } }
+            : msg
+        )
+      );
+      showToast(`Successfully merged into ${baseBranch}!`);
+    } catch (err: any) {
+      showToast(`Merge failed: ${err.message || 'Check permissions'}`);
+    }
+  };
+
+  const handleInlineDiscard = (msgId: string, agentBranch: string) => {
+    if (confirm(`Discard changes from branch ${agentBranch}?`)) {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === msgId && msg.mergeInfo
+            ? { ...msg, mergeInfo: { ...msg.mergeInfo, status: 'discarded' } }
+            : msg
+        )
+      );
+      showToast(`Discarded branch ${agentBranch}`);
+    }
+  };
+
   const handleStopProcess = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('gocodar_active_run');
     }
     setIsProcessing(false);
     setActiveToolStatus('');
@@ -484,6 +613,9 @@ export function ChatView() {
               );
             } else if (event.type === 'done') {
               setActiveToolStatus('');
+              if (typeof window !== 'undefined') {
+                localStorage.removeItem('gocodar_active_run');
+              }
 
               setMessages((prev) =>
                 prev.map((msg) => {
@@ -512,12 +644,33 @@ export function ChatView() {
                     status: 'done',
                     ...(activePersona ? { persona: activePersona } : {}),
                     planSteps: planSteps.length > 0 ? planSteps : undefined,
+                    mergeInfo: event.mergeData
+                      ? {
+                          baseBranch: event.mergeData.baseBranch,
+                          agentBranch: event.mergeData.agentBranch,
+                          status: 'pending',
+                          filesChanged: event.mergeData.filesChanged,
+                          additions: event.mergeData.additions,
+                          deletions: event.mergeData.deletions,
+                        }
+                      : msg.mergeInfo,
                   };
                 })
               );
             } else if (event.type === 'run_info') {
               activeRunIdRef.current = event.run_log_id || null;
               if (event.agent_branch) setActiveToolStatus(`Working on branch ${event.agent_branch}`);
+              if (typeof window !== 'undefined' && event.run_log_id) {
+                localStorage.setItem(
+                  'gocodar_active_run',
+                  JSON.stringify({
+                    runId: event.run_log_id,
+                    agentMsgId,
+                    mode: modeToUse,
+                    startTime: Date.now(),
+                  })
+                );
+              }
             } else if (event.type === 'execution_queued') {
               verificationQueuedRef.current = true;
               setActiveToolStatus('Build verification queued (running in background)...');
@@ -835,6 +988,93 @@ export function ChatView() {
                       </svg>
                       Approve & Execute Plan
                     </button>
+                  )}
+                </div>
+              )}
+
+              {/* Inline Diff & 1-Tap Merge Card */}
+              {m.mergeInfo && (
+                <div className={`mt-3 p-3.5 rounded-xl border transition ${
+                  m.mergeInfo.status === 'merged'
+                    ? 'bg-emerald-950/20 border-emerald-500/30'
+                    : m.mergeInfo.status === 'discarded'
+                    ? 'bg-white/5 border-white/10 opacity-75'
+                    : 'bg-black/60 border-emerald-500/40 shadow-lg'
+                }`}>
+                  <div className="flex items-center justify-between text-[11px] mb-2">
+                    <div className="font-semibold flex items-center gap-1.5">
+                      {m.mergeInfo.status === 'merged' ? (
+                        <span className="text-emerald-400 flex items-center gap-1">
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                          </svg>
+                          Changes Merged
+                        </span>
+                      ) : m.mergeInfo.status === 'discarded' ? (
+                        <span className="text-white/40 flex items-center gap-1">
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                          Changes Discarded
+                        </span>
+                      ) : (
+                        <span className="text-emerald-400 flex items-center gap-1">
+                          <svg className="w-3.5 h-3.5 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                          </svg>
+                          Changes Ready to Merge
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-white/50 font-mono text-[10px] truncate max-w-[160px]" title={`${m.mergeInfo.agentBranch} ➔ ${m.mergeInfo.baseBranch}`}>
+                      {m.mergeInfo.agentBranch} ➔ {m.mergeInfo.baseBranch}
+                    </span>
+                  </div>
+
+                  {/* Diff Stats Chips */}
+                  <div className="flex items-center gap-2 text-[10px] font-mono mb-2.5">
+                    {typeof m.mergeInfo.filesChanged === 'number' && (
+                      <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-white/70">
+                        {m.mergeInfo.filesChanged} file{m.mergeInfo.filesChanged === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {typeof m.mergeInfo.additions === 'number' && m.mergeInfo.additions > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        +{m.mergeInfo.additions}
+                      </span>
+                    )}
+                    {typeof m.mergeInfo.deletions === 'number' && m.mergeInfo.deletions > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                        -{m.mergeInfo.deletions}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 1-Tap Action Buttons */}
+                  {m.mergeInfo.status === 'pending' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleInlineMerge(m.id, m.mergeInfo!.agentBranch, m.mergeInfo!.baseBranch);
+                        }}
+                        className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-400/40"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                        </svg>
+                        Approve & Merge
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleInlineDiscard(m.id, m.mergeInfo!.agentBranch);
+                        }}
+                        className="py-2 px-3 rounded-xl bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-400 border border-white/10 text-xs transition cursor-pointer"
+                      >
+                        Discard
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
