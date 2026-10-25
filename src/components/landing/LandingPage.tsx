@@ -16,7 +16,7 @@ export function LandingPage() {
   const [selectedPlan, setSelectedPlan] = useState('builder');
 
   return (
-    <div className="min-h-screen bg-black text-[#f5f5f7] font-sans antialiased selection:bg-white selection:text-black relative overflow-x-hidden">
+    <div className="min-h-screen bg-[#010120] text-white font-sans antialiased selection:bg-[#ef2cc1]/30 relative overflow-x-hidden">
 
       {/* 3D Contextual Floating Figures */}
       <FloatingFigures theme="home" />
@@ -26,12 +26,12 @@ export function LandingPage() {
 
       <main className="relative z-10">
 
-        {/* HERO with Aurora Background */}
+        {/* HERO with Aurora Background in Together palette */}
         <section className="relative min-h-[90vh] flex flex-col items-center justify-center text-center px-6 pt-28 pb-16 overflow-hidden">
-          <div className="absolute inset-0 z-0 opacity-60">
+          <div className="absolute inset-0 z-0 opacity-50">
             <Suspense fallback={null}>
               <Aurora
-                colorStops={['#000000', '#0a2a5e', '#0d4f3c']}
+                colorStops={['#010120', '#260a2c', '#081c2d']}
                 amplitude={1.2}
                 blend={0.6}
                 speed={0.4}
@@ -40,16 +40,16 @@ export function LandingPage() {
             </Suspense>
           </div>
 
-          <div className="absolute inset-0 z-[1] bg-radial-[at_50%_120%] from-transparent to-black opacity-80 pointer-events-none" />
+          <div className="absolute inset-0 z-[1] bg-radial-[at_50%_120%] from-transparent to-[#010120] opacity-80 pointer-events-none" />
 
           <div className="relative z-[2] max-w-[860px] mx-auto">
-            <p className="text-xs font-semibold text-[#86868b] uppercase tracking-[0.2em] mb-5">
+            <p className="text-xs font-mono font-semibold text-[#c8f6f9] uppercase tracking-[0.2em] mb-5">
               <DecryptedText
                 text="The Mobile AI Software Studio"
                 animateOn="view"
                 speed={30}
                 sequential
-                className="text-[#86868b]"
+                className="text-[#c8f6f9]"
               />
             </p>
 
@@ -62,26 +62,27 @@ export function LandingPage() {
                 stepDuration={0.45}
               />
               <br />
-              <BlurText
-                text="No experience needed."
-                delay={100}
-                direction="top"
-                animateBy="words"
-                stepDuration={0.45}
-                className="text-[#2997ff]"
-              />
+              <span className="bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] bg-clip-text text-transparent">
+                No experience needed.
+              </span>
             </h1>
 
-            <p className="text-xl sm:text-2xl text-[#86868b] max-w-2xl mx-auto font-normal leading-relaxed mb-10 text-pretty">
+            <p className="text-xl sm:text-2xl text-white/60 max-w-2xl mx-auto font-normal leading-relaxed mb-10 text-pretty">
               Your AI. Your code. Your agent. Bring your own AI provider — we provide the workspace, skills, memory, execution and tools that turn it into a powerful development agent.
             </p>
 
-            <div className="flex items-center justify-center flex-wrap gap-5">
-              <Link href="/app" className="bg-[#2997ff] hover:bg-[#0077ed] text-white font-semibold px-8 py-3.5 rounded-full transition-all text-base shadow-lg shadow-[#2997ff]/20">
-                Start Your First Project
+            <div className="flex items-center justify-center flex-wrap gap-4">
+              <Link
+                href="/app"
+                className="px-6 py-3.5 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono text-xs uppercase tracking-wider font-semibold transition shadow-xl shadow-[#ef2cc1]/20 active:scale-95"
+              >
+                START YOUR FIRST PROJECT
               </Link>
-              <Link href="/pricing" className="text-[#2997ff] hover:underline flex items-center gap-1 font-medium text-sm">
-                View Pricing Plans <span>&rsaquo;</span>
+              <Link
+                href="/pricing"
+                className="px-6 py-3.5 rounded bg-[#c8f6f9] text-black font-mono text-xs uppercase tracking-wider font-semibold hover:opacity-90 transition active:scale-95"
+              >
+                VIEW PRICING PLANS
               </Link>
             </div>
           </div>
@@ -357,8 +358,13 @@ export function LandingPage() {
         </section>
       </main>
 
+      {/* Together.ai Signature Wordmark Banner */}
+      <div className="w-full overflow-hidden py-10 select-none pointer-events-none opacity-[0.06] text-center font-bold tracking-tighter text-[13vw] leading-none text-white whitespace-nowrap border-b border-white/5 font-mono">
+        GOCODAR.AI
+      </div>
+
       {/* Footer */}
-      <footer className="relative z-10 border-t border-white/10 py-10 max-w-[980px] mx-auto px-6 text-xs text-[#86868b] flex flex-col sm:flex-row justify-between items-center gap-3">
+      <footer className="relative z-10 border-t border-white/10 py-10 max-w-[980px] mx-auto px-6 text-xs text-white/50 font-mono uppercase tracking-wider flex flex-col sm:flex-row justify-between items-center gap-3">
         <div>GoCodar &mdash; The Mobile AI Software Studio</div>
         <div className="flex items-center gap-4">
           <Link href="/terms" className="hover:text-white transition">Terms of Service</Link>

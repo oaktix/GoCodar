@@ -2,126 +2,118 @@
 
 @layer base {
   :root {
-    --bg-primary: #000000;
-    --bg-surface: #161617;
-    --bg-card: #1d1d1f;
-    --text-primary: #f5f5f7;
-    --text-secondary: #86868b;
-    --border-color: rgba(255, 255, 255, 0.1);
-    --accent-color: #2997ff;
-  }
+    --canvas-dark: #010120;
+    --canvas-surface: #070724;
+    --canvas-surface-soft: #121334;
+    --text-primary: #ffffff;
+    --text-muted: #959494;
+    --accent-orange: #fc4c02;
+    --accent-magenta: #ef2cc1;
+    --accent-periwinkle: #bdbbff;
+    --accent-mint: #c8f6f9;
+    --together-gradient: linear-gradient(135deg, #fc4c02 0%, #ef2cc1 50%, #bdbbff 100%);
+    --hairline: rgba(255, 255, 255, 0.08);
 
-  [data-theme="EMBER"] {
-    --accent-color: #ff6b00;
-  }
-
-  [data-theme="FOREST"] {
-    --accent-color: #30d158;
-  }
-
-  [data-theme="TEAL"] {
-    --accent-color: #64d2ff;
-  }
-
-  [data-theme="OCEAN"] {
-    --accent-color: #2997ff;
+    /* System legacy map for compatibility */
+    --bg-primary: #010120;
+    --bg-surface: #070724;
+    --bg-card: #0d0e2c;
+    --border-color: rgba(255, 255, 255, 0.08);
+    --accent-color: #ef2cc1;
   }
 }
 
 body {
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Geist", system-ui, sans-serif;
+  background-color: #010120;
+  color: #ffffff;
+  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   overflow-x: hidden;
+  letter-spacing: -0.012em;
 }
 
-/* Subtle Apple-style Noise & Grid Texture */
-.bg-grid-texture {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
-  background-size: 28px 28px;
+/* Monospace labels & eyebrows following Together.ai spec */
+.font-together-mono {
+  font-family: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
-/* Smooth Fade & Slide Entry */
-@keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(16px); }
-  to   { opacity: 1; transform: translateY(0); }
+/* Lenis smooth scrolling recommendations */
+html.lenis, html.lenis body {
+  height: auto;
 }
-.animate-fade-in-up {
-  animation: fadeInUp 0.55s cubic-bezier(0.23, 1, 0.32, 1) both;
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
 }
-
-/* 3D Float Keyframes — organic slow drift */
-@keyframes float3dA {
-  0%   { transform: translateY(0px)   rotateX(0deg)   rotateY(0deg)   rotateZ(0deg); }
-  33%  { transform: translateY(-18px) rotateX(12deg)  rotateY(-8deg)  rotateZ(3deg); }
-  66%  { transform: translateY(-8px)  rotateX(-6deg)  rotateY(14deg)  rotateZ(-4deg); }
-  100% { transform: translateY(0px)   rotateX(0deg)   rotateY(0deg)   rotateZ(0deg); }
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
 }
-@keyframes float3dB {
-  0%   { transform: translateY(0px)   rotateX(5deg)   rotateY(10deg)  rotateZ(0deg); }
-  40%  { transform: translateY(-22px) rotateX(-10deg) rotateY(-5deg)  rotateZ(6deg); }
-  70%  { transform: translateY(-5px)  rotateX(8deg)   rotateY(18deg)  rotateZ(-3deg); }
-  100% { transform: translateY(0px)   rotateX(5deg)   rotateY(10deg)  rotateZ(0deg); }
+.lenis.lenis-stopped {
+  overflow: hidden;
 }
-@keyframes float3dC {
-  0%   { transform: translateY(0px)   rotateX(-4deg)  rotateY(-6deg)  rotateZ(2deg); }
-  50%  { transform: translateY(-14px) rotateX(14deg)  rotateY(6deg)   rotateZ(-5deg); }
-  100% { transform: translateY(0px)   rotateX(-4deg)  rotateY(-6deg)  rotateZ(2deg); }
-}
-@keyframes pulseGlow {
-  0%, 100% { opacity: 0.55; filter: drop-shadow(0 0 8px currentColor); }
-  50%       { opacity: 0.90; filter: drop-shadow(0 0 20px currentColor); }
-}
-
-/* Scene perspective wrapper */
-.figures-scene {
-  perspective: 900px;
-  perspective-origin: 50% 40%;
-  transform-style: preserve-3d;
-}
-
-/* Cursor-reactive glow ring that follows the mouse */
-.cursor-glow {
+.lenis.lenis-scrolling iframe {
   pointer-events: none;
-  position: fixed;
-  width: 420px;
-  height: 420px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  background: radial-gradient(circle, rgba(41, 151, 255, 0.08) 0%, transparent 70%);
-  transition: opacity 0.3s ease;
-  z-index: 0;
 }
 
-/* Interactive Apple Pill Button Press Animation */
+/* Together.ai Obsidian Grid Texture */
+.bg-together-grid {
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Three-color brand gradient utilities */
+.bg-together-gradient {
+  background: linear-gradient(135deg, #fc4c02 0%, #ef2cc1 52%, #bdbbff 100%);
+}
+
+.text-together-gradient {
+  background: linear-gradient(135deg, #fc4c02 0%, #ef2cc1 52%, #bdbbff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Shimmer Lightbeam Keyframes */
+@keyframes shimmerPass {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+
+.animate-shimmer {
+  animation: shimmerPass 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Pulse Glow Keyframes */
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.6; filter: drop-shadow(0 0 12px rgba(239, 44, 193, 0.3)); }
+  50% { opacity: 1; filter: drop-shadow(0 0 24px rgba(252, 76, 2, 0.5)); }
+}
+
+.animate-pulse-glow {
+  animation: pulseGlow 2.5s ease-in-out infinite;
+}
+
+/* Subtle sleek scrollbar for code/chat */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(1, 1, 32, 0.6);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(239, 44, 193, 0.4);
+}
+
+/* Smooth fade & micro-interactions */
 button, a {
-  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease, opacity 160ms ease;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0.2, 1), background-color 140ms ease, opacity 140ms ease, border-color 140ms ease;
 }
-button:active, a:active { transform: scale(0.96); }
-
-/* Agent working — horizontal scan shimmer */
-@keyframes scanBar {
-  0%   { transform: translateX(-100%); }
-  100% { transform: translateX(350%); }
-}
-.animate-scan-bar {
-  animation: scanBar 1.6s ease-in-out infinite;
-}
-
-/* Diff row fade-in */
-@keyframes rowIn {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-.animate-row-in {
-  animation: rowIn 0.25s ease both;
-}
-
-/* Soft border pulse for active-agent card */
-@keyframes borderPulse {
-  0%, 100% { border-color: rgba(16, 185, 129, 0.2); }
-  50%       { border-color: rgba(16, 185, 129, 0.5); }
-}
-.animate-border-pulse {
-  animation: borderPulse 2s ease-in-out infinite;
+button:active, a:active {
+  transform: scale(0.97);
 }

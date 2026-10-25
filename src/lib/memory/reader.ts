@@ -113,3 +113,45 @@ export function buildMemoryContext(workspacePath: string): string {
 
   return sections.join('\n\n---\n\n');
 }
+
+/**
+ * Reads memory files directly from a remote GitHub repository branch using the GitHub REST API.
+ * This enables full persistent memory in serverless environments without cloning.
+ */
+export async function buildRemoteMemoryContext(
+  repo: string,
+  branch: string,
+  token?: string
+): Promise<string> {
+  if (!repo) return '';
+  const headers: Record<string, string> = { Accept: 'application/vnd.github.v3+json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const sections: string[] = [];
+
+  for (const name of MEMORY_FILES) {
+    try {
+      const cleanPath = `.agent/${name}`;
+      const res = await fetch(
+        `https://api.github.com/repos/${repo}/contents/${cleanPath}?ref=${encodeURIComponent(branch)}`,
+        { headers }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!data.content) continue;
+      const b64 = data.content.replace(/\s/g, '');
+      const binary = atob(b64);
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      const content = new TextDecoder('utf-8').decode(bytes).trim();
+      if (content) {
+        sections.push(`### .agent/${name}\n${content}`);
+      }
+    } catch {}
+  }
+
+  if (sections.length === 0) {
+    return '(No repository memory found in .agent/. The agent will operate with clean context and record key decisions.)';
+  }
+
+  return `## REPOSITORY MEMORY (.agent/)\n${sections.join('\n\n')}`;
+}

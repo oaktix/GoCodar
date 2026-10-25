@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { ThemeProvider } from '@/lib/theme/context';
 import { AuthProvider } from '@/lib/auth/auth-context';
+import { SmoothScrollProvider } from '@/components/providers/SmoothScrollProvider';
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://gocodar.vercel.app'),
@@ -41,9 +42,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" data-theme="EMBER" className="dark">
-      <body className="antialiased">
+      <body className="antialiased bg-[#010120] text-white">
         <AuthProvider>
-          <ThemeProvider>{children}</ThemeProvider>
+          <ThemeProvider>
+            <SmoothScrollProvider>
+              {children}
+            </SmoothScrollProvider>
+          </ThemeProvider>
         </AuthProvider>
       </body>
     </html>

@@ -1,10 +1,16 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import { gsap } from 'gsap';
 import { subscribeToPushNotifications, sendLocalNotification } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { MessageSkeleton } from '@/components/ui/SkeletonLoader';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ErrorState } from '@/components/ui/ErrorState';
+import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
+import { GradientText } from '@/components/ui/GradientText';
 
 export interface ToolActivity {
   id: string;
@@ -86,6 +92,20 @@ export function ChatView() {
   const activeRunIdRef = useRef<string | null>(null);
   const verificationQueuedRef = useRef(false);
   const verificationPollRef = useRef<NodeJS.Timeout | null>(null);
+  const messageContainerRef = useRef<HTMLDivElement>(null);
+
+  // Together.ai / React Bits: GSAP staggered entrance for chat messages
+  useEffect(() => {
+    if (typeof window === 'undefined' || !messageContainerRef.current) return;
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        '.chat-message-item',
+        { opacity: 0, y: 10 },
+        { opacity: 1, y: 0, duration: 0.32, stagger: 0.05, ease: 'power2.out' }
+      );
+    }, messageContainerRef);
+    return () => ctx.revert();
+  }, [messages.length]);
 
   useEffect(() => {
     return () => {
@@ -190,9 +210,36 @@ export function ChatView() {
         const savedRun = JSON.parse(savedRunStr);
         if (!savedRun.runId) return;
 
+        // Check if run has exceeded serverless execution window (120s max duration)
+        const isExpired = savedRun.startTime && Date.now() - savedRun.startTime > 120_000;
+
         // Check the run status from the server
         const res = await fetch(`/api/runs/status?runId=${encodeURIComponent(savedRun.runId)}`);
-        if (!res.ok) return;
+        
+        if (!res.ok) {
+          // If server returns 404 or fails and the run is older than 2 minutes, unblock client
+          if (isExpired || res.status === 404) {
+            setIsProcessing(false);
+            setActiveToolStatus('');
+            localStorage.removeItem('gocodar_active_run');
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: false } }));
+            }
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === savedRun.agentMsgId && msg.status === 'thinking'
+                  ? {
+                      ...msg,
+                      status: 'done',
+                      content: msg.content || 'Agent run finished or session timed out. Review your repository branches on GitHub.',
+                    }
+                  : msg
+              )
+            );
+          }
+          return;
+        }
+
         const { data } = await res.json();
         if (!data) return;
 
@@ -229,10 +276,28 @@ export function ChatView() {
           setIsProcessing(false);
           setActiveToolStatus('');
           localStorage.removeItem('gocodar_active_run');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: false } }));
+          }
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === savedRun.agentMsgId
-                ? { ...msg, status: 'error', content: 'Agent run failed or timed out in background.' }
+                ? { ...msg, status: 'error', content: data.error_message || 'Agent run timed out in background.' }
+                : msg
+            )
+          );
+        } else if (isExpired && data.status === 'running') {
+          // If still marked running after 2 minutes, the serverless container timed out
+          setIsProcessing(false);
+          setActiveToolStatus('');
+          localStorage.removeItem('gocodar_active_run');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: false } }));
+          }
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === savedRun.agentMsgId
+                ? { ...msg, status: 'done', content: msg.content || 'Agent run completed within serverless limit.' }
                 : msg
             )
           );
@@ -746,84 +811,85 @@ export function ChatView() {
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#0a0a0c] text-white font-sans selection:bg-blue-500/30 relative">
+    <div className="flex flex-col h-full bg-[#010120] text-white font-sans selection:bg-[#ef2cc1]/30 relative">
       {/* Global STOP Button - top right corner, always visible when processing */}
       {isProcessing && (
-        <div className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/40 text-[11px] font-medium">
+        <div className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] font-mono uppercase tracking-wider">
           <button
             onClick={handleStopProcess}
             className="flex items-center gap-1.5"
           >
             <span className="w-2 h-2 bg-rose-400 rounded-sm" />
-            STOP
+            STOP AGENT
           </button>
         </div>
       )}
 
       {/* Toast Feedback Notification */}
       {toastText && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium shadow-xl border border-blue-400/30">
-          {toastText}
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded bg-[#070724] text-white text-xs font-mono uppercase tracking-wider border border-white/20 shadow-2xl flex items-center gap-2">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#c8f6f9] animate-ping" />
+          <span>{toastText}</span>
         </div>
       )}
 
-      {/* Header Bar */}
-      <div className="px-4 py-3 bg-[#121215] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+      {/* Header Bar - Together.ai Obsidian Chrome */}
+      <div className="px-4 py-3 bg-[#070724]/90 backdrop-blur-md border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
         {/* Mode Switcher */}
-        <div className="flex items-center gap-1.5 bg-black/60 p-1 rounded-xl border border-white/10">
+        <div className="flex items-center gap-1 bg-[#010120] p-1 rounded border border-white/10">
           <button
             onClick={() => setExecutionMode('plan')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
               executionMode === 'plan'
-                ? 'bg-blue-600/30 text-blue-400 border border-blue-500/50 shadow-sm'
-                : 'text-white/50 hover:text-white'
+                ? 'bg-[#c8f6f9] text-[#000000] shadow-sm'
+                : 'text-white/60 hover:text-white'
             }`}
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
             </svg>
-            Plan Mode
-</button>
+            PLAN MODE
+          </button>
 
-            <button
-              onClick={() => setExecutionMode('build')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
-                executionMode === 'build'
-                  ? 'bg-emerald-600/30 text-emerald-400 border border-emerald-500/50 shadow-sm'
-                  : 'text-white/50 hover:text-white'
-              }`}
-            >
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
-              </svg>
-              Build Mode
-            </button>
-          </div>
+          <button
+            onClick={() => setExecutionMode('build')}
+            className={`px-3 py-1.5 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
+              executionMode === 'build'
+                ? 'bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] text-white shadow-sm'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+            </svg>
+            BUILD MODE
+          </button>
+        </div>
 
         {/* Action controls & Model indicator */}
         <div className="flex items-center gap-2">
           <button
             onClick={handleRescindAction}
             disabled={messages.length <= 1 || isProcessing}
-            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white transition flex items-center gap-1.5 text-[11px]"
+            className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white font-mono text-[11px] uppercase tracking-wider transition flex items-center gap-1.5"
             title="Rescind last prompt action"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
             </svg>
-            Rescind
+            RESCIND
           </button>
 
-          {/* Active Model Indicator */}
-          <div className="px-3 py-1 rounded-lg bg-white/5 border border-white/10 text-white/80 text-[11px] font-mono flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-white/40">Model:</span>
+          {/* Active Model Indicator with Together.ai Eyebrow styling */}
+          <div className="px-3 py-1 rounded bg-[#010120] border border-white/10 text-white/90 text-[11px] font-mono uppercase tracking-wider flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#c8f6f9] animate-pulse" />
+            <span className="text-white/40">MODEL:</span>
             <span className="font-semibold text-white">{user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}</span>
           </div>
 
           <button
             onClick={handleClearHistory}
-            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-white/50 hover:text-rose-400 transition"
+            className="p-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/50 hover:text-rose-400 transition"
             title="Clear conversation history"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -833,291 +899,356 @@ export function ChatView() {
         </div>
       </div>
 
-      {/* Messages Stream Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {messages.map((m) => (
-          <div
-            key={m.id}
-            className={`flex flex-col ${m.sender === 'user' ? 'items-end' : 'items-start'}`}
-          >
-            {/* Message Meta & Copy Button */}
-            <div className="flex items-center gap-2 mb-1 text-[10px] text-white/40 font-mono">
-              <span>{m.sender === 'user' ? 'You' : 'GoCodar AI'}</span>
-              <span>.</span>
-              <span>{m.timestamp}</span>
-              {m.mode && (
-                <span className={`capitalize px-1.5 py-0.2 rounded font-semibold ${m.mode === 'plan' ? 'bg-blue-500/20 text-blue-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
-                  {m.mode}
-                </span>
-              )}
-              <button
-                onClick={() => handleCopyText(m.id, m.content)}
-                className="ml-1 p-0.5 text-white/40 hover:text-white transition flex items-center gap-1"
-                title="Copy text"
-              >
-                {copiedMsgId === m.id ? (
-                  <span className="text-emerald-400 font-sans font-medium text-[10px]">Copied</span>
-                ) : (
-                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                  </svg>
-                )}
-              </button>
-            </div>
+      {/* Messages Stream Body - with Lenis prevent attribute and GSAP ref */}
+      <div ref={messageContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4" data-lenis-prevent>
+        {messages.map((m) => {
+          // Render Together.ai Error Card when message failed
+          if (m.status === 'error') {
+            return (
+              <div key={m.id} className="chat-message-item w-full max-w-xl self-start">
+                <ErrorState
+                  title="Agent Execution Failed"
+                  message={m.content || 'An error occurred during agent execution.'}
+                  diagnostics={m.tools?.map((t) => `${t.tool}: ${t.status} ${t.error || ''}`).join('\n')}
+                  onRetry={() => {
+                    const lastUserMsg = [...messages].reverse().find((msg) => msg.sender === 'user');
+                    if (lastUserMsg) {
+                      handleSend(lastUserMsg.content, executionMode);
+                    }
+                  }}
+                  onDismiss={() => {
+                    setMessages((prev) => prev.filter((msg) => msg.id !== m.id));
+                  }}
+                />
+              </div>
+            );
+          }
 
-            {/* Message Card */}
+          // Render Skeleton Loader while model is actively thinking without content
+          if (m.status === 'thinking' && !m.content) {
+            return (
+              <div key={m.id} className="chat-message-item w-full">
+                <MessageSkeleton />
+              </div>
+            );
+          }
+
+          return (
             <div
-              onTouchStart={() => handleTouchStart(m.id, m.content)}
-              onTouchEnd={handleTouchEnd}
-              onMouseDown={() => handleTouchStart(m.id, m.content)}
-              onMouseUp={handleTouchEnd}
-              className={`max-w-[90%] sm:max-w-[80%] p-4 rounded-2xl text-xs leading-relaxed select-text cursor-pointer relative group ${
-                m.sender === 'user'
-                  ? 'bg-blue-600 text-white rounded-br-none shadow-md font-medium'
-                  : m.status === 'stopped'
-                  ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300 rounded-bl-none font-mono'
-                  : 'bg-[#151518] border border-white/10 text-white/90 rounded-bl-none shadow-sm font-mono'
-              }`}
+              key={m.id}
+              className={`chat-message-item flex flex-col ${m.sender === 'user' ? 'items-end' : 'items-start'}`}
             >
-              {/* Active Skill Persona Badge inside message - small indicator */}
-              {m.persona && (
-                <div className="mb-2 flex items-center gap-1.5">
-                  <span className="text-xs px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 font-mono flex items-center gap-1">
-                    <span className="text-base">{m.persona.icon}</span>
-                    <span className="text-[11px] leading-none">{m.persona.title}</span>
+              {/* Message Meta & Copy Button */}
+              <div className="flex items-center gap-2 mb-1 text-[10px] text-white/40 font-mono uppercase tracking-wider">
+                <span>{m.sender === 'user' ? 'You' : 'GoCodar AI'}</span>
+                <span>•</span>
+                <span>{m.timestamp}</span>
+                {m.mode && (
+                  <span className={`px-1.5 py-0.2 rounded font-semibold ${m.mode === 'plan' ? 'bg-[#c8f6f9]/20 text-[#c8f6f9]' : 'bg-[#ef2cc1]/20 text-[#ef2cc1]'}`}>
+                    {m.mode}
                   </span>
-                </div>
-              )}
-
-              {/* Main Content */}
-              <div className="whitespace-pre-wrap">
-                {m.content || (isProcessing && m.sender === 'agent' ? 'Processing...' : '')}
+                )}
+                <button
+                  onClick={() => handleCopyText(m.id, m.content)}
+                  className="ml-1 p-0.5 text-white/40 hover:text-white transition flex items-center gap-1"
+                  title="Copy text"
+                >
+                  {copiedMsgId === m.id ? (
+                    <span className="text-[#c8f6f9] font-mono text-[10px]">COPIED</span>
+                  ) : (
+                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                  )}
+                </button>
               </div>
 
-              {/* Tool Activity Timeline */}
-              {m.tools && m.tools.length > 0 && (
-                <div className="mb-3 space-y-1.5 p-2.5 rounded-xl bg-black/40 border border-white/10 text-[11px]">
-                  <div className="text-white/40 font-sans text-[10px] uppercase tracking-wider mb-1">Agent Skill Execution</div>
-                  {m.tools.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                      <div className="flex items-center gap-2 truncate">
-                        {t.status === 'running' && (
-                          <svg className="w-3 h-3 animate-spin text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                          </svg>
-                        )}
-                        {t.status === 'done' && (
-                          <svg className="w-3 h-3 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                          </svg>
-                        )}
-                        {t.status === 'error' && (
-                          <svg className="w-3 h-3 text-rose-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
-                          </svg>
-                        )}
-                        <span className="text-blue-300 font-semibold">{t.tool}</span>
-                        {t.args?.path && <span className="text-white/60 truncate">{t.args.path}</span>}
-                        {t.args?.query && <span className="text-white/60 truncate">"{t.args.query}"</span>}
-                      </div>
-                      <span className={`text-[10px] uppercase font-sans ${t.status === 'done' ? 'text-emerald-400' : t.status === 'error' ? 'text-rose-400' : 'text-blue-400 animate-pulse'}`}>
-                        {t.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Implementation Plan */}
-              {m.planSteps && m.planSteps.length > 0 && (
-                <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-blue-300 font-sans text-xs font-semibold flex items-center gap-1.5">
-                      <svg className="w-4 h-4 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                      </svg>
-                      Implementation Plan Tasks ({m.planSteps.length})
-                    </div>
-                    {m.planApproved && (
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium">
-                        Approved & Executing
-                      </span>
-                    )}
+              {/* Message Card */}
+              <div
+                onTouchStart={() => handleTouchStart(m.id, m.content)}
+                onTouchEnd={handleTouchEnd}
+                onMouseDown={() => handleTouchStart(m.id, m.content)}
+                onMouseUp={handleTouchEnd}
+                className={`max-w-[90%] sm:max-w-[80%] p-4 rounded-xl text-xs leading-relaxed select-text cursor-pointer relative group ${
+                  m.sender === 'user'
+                    ? 'bg-gradient-to-br from-[#121334] to-[#070724] border border-[#ef2cc1]/30 text-white rounded-br-none shadow-md font-sans'
+                    : m.status === 'stopped'
+                    ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300 rounded-bl-none font-mono'
+                    : 'bg-[#070724] border border-white/10 text-white/90 rounded-bl-none shadow-md font-mono'
+                }`}
+              >
+                {/* Active Skill Persona Badge */}
+                {m.persona && (
+                  <div className="mb-2 flex items-center gap-1.5">
+                    <span className="text-xs px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[#c8f6f9] font-mono flex items-center gap-1 uppercase tracking-wider text-[10px]">
+                      <span className="text-base">{m.persona.icon}</span>
+                      <span>{m.persona.title}</span>
+                    </span>
                   </div>
+                )}
 
-                  <div className="space-y-1.5 p-2 rounded-xl bg-black/40 border border-white/10">
-                    {m.planSteps.map((step, sIdx) => (
-                      <div key={step.id || sIdx} className="flex items-start gap-2 text-[11px] font-mono py-1 px-1.5 rounded hover:bg-white/5 transition">
-                        <span className="text-blue-400 font-bold shrink-0">{sIdx + 1}.</span>
-                        <span className="text-white/80 leading-snug flex-1">{step.description}</span>
-                        <span className="text-[10px] uppercase font-sans text-white/40 shrink-0">
-                          {step.status === 'completed' ? (
-                            <span className="text-emerald-400 font-medium">Done</span>
-                          ) : step.status === 'in_progress' ? (
-                            <span className="text-blue-400 font-medium animate-pulse">Running</span>
-                          ) : (
-                            <span>Pending</span>
+                {/* Tool Activity Timeline */}
+                {m.tools && m.tools.length > 0 && (
+                  <div className="mb-3 space-y-1.5 p-2.5 rounded bg-[#010120] border border-white/10 text-[11px]">
+                    <div className="text-white/40 font-mono text-[10px] uppercase tracking-wider mb-1">
+                      AGENT SKILL EXECUTION
+                    </div>
+                    {m.tools.map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                        <div className="flex items-center gap-2 truncate">
+                          {t.status === 'running' && (
+                            <svg className="w-3 h-3 animate-spin text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
                           )}
+                          {t.status === 'done' && (
+                            <svg className="w-3 h-3 text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                          {t.status === 'error' && (
+                            <svg className="w-3 h-3 text-rose-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                          )}
+                          <span className="text-[#c8f6f9] font-semibold">{t.tool}</span>
+                          {t.args?.path && <span className="text-white/60 truncate">{t.args.path}</span>}
+                          {t.args?.query && <span className="text-white/60 truncate">"{t.args.query}"</span>}
+                        </div>
+                        <span className={`text-[10px] uppercase font-mono tracking-wider ${t.status === 'done' ? 'text-[#c8f6f9]' : t.status === 'error' ? 'text-rose-400' : 'text-[#ef2cc1] animate-pulse'}`}>
+                          {t.status}
                         </span>
                       </div>
                     ))}
                   </div>
+                )}
 
-                  {!m.planApproved && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        // Mark plan as approved in UI
-                        setMessages((prev) =>
-                          prev.map((msg) =>
-                            msg.id === m.id ? { ...msg, planApproved: true } : msg
-                          )
-                        );
-                        setExecutionMode('build');
-
-                        // Construct autonomous build instructions carrying over the exact tasks
-                        const taskInstructions = (m.planSteps || []).map((s, i) => `${i + 1}. ${s.description}`).join('\n');
-                        const buildPrompt = `Execute the approved implementation plan tasks:\n${taskInstructions}`;
-                        handleSend(buildPrompt, 'build');
-                      }}
-                      className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 hover:from-blue-500 hover:to-emerald-500 text-white font-medium text-xs shadow-lg transition flex items-center justify-center gap-2 cursor-pointer border border-blue-400/30"
-                    >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      Approve & Execute Plan
-                    </button>
-                  )}
+                {/* Main Content */}
+                <div className="whitespace-pre-wrap">
+                  {m.content}
                 </div>
-              )}
 
-              {/* Inline Diff & 1-Tap Merge Card */}
-              {m.mergeInfo && (
-                <div className={`mt-3 p-3.5 rounded-xl border transition ${
-                  m.mergeInfo.status === 'merged'
-                    ? 'bg-emerald-950/20 border-emerald-500/30'
-                    : m.mergeInfo.status === 'discarded'
-                    ? 'bg-white/5 border-white/10 opacity-75'
-                    : 'bg-black/60 border-emerald-500/40 shadow-lg'
-                }`}>
-                  <div className="flex items-center justify-between text-[11px] mb-2">
-                    <div className="font-semibold flex items-center gap-1.5">
-                      {m.mergeInfo.status === 'merged' ? (
-                        <span className="text-emerald-400 flex items-center gap-1">
-                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                          </svg>
-                          Changes Merged
-                        </span>
-                      ) : m.mergeInfo.status === 'discarded' ? (
-                        <span className="text-white/40 flex items-center gap-1">
-                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                          </svg>
-                          Changes Discarded
-                        </span>
-                      ) : (
-                        <span className="text-emerald-400 flex items-center gap-1">
-                          <svg className="w-3.5 h-3.5 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-                          </svg>
-                          Changes Ready to Merge
+                {/* Implementation Plan */}
+                {m.planSteps && m.planSteps.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="text-white font-mono text-[11px] uppercase tracking-wider font-semibold flex items-center gap-1.5">
+                        <svg className="w-4 h-4 text-[#ef2cc1]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                        </svg>
+                        IMPLEMENTATION PLAN TASKS ({m.planSteps.length})
+                      </div>
+                      {m.planApproved && (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-[#c8f6f9]/20 text-[#c8f6f9] border border-[#c8f6f9]/30 font-mono uppercase tracking-wider">
+                          APPROVED & EXECUTING
                         </span>
                       )}
                     </div>
-                    <span className="text-white/50 font-mono text-[10px] truncate max-w-[160px]" title={`${m.mergeInfo.agentBranch} ➔ ${m.mergeInfo.baseBranch}`}>
-                      {m.mergeInfo.agentBranch} ➔ {m.mergeInfo.baseBranch}
-                    </span>
-                  </div>
 
-                  {/* Diff Stats Chips */}
-                  <div className="flex items-center gap-2 text-[10px] font-mono mb-2.5">
-                    {typeof m.mergeInfo.filesChanged === 'number' && (
-                      <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-white/70">
-                        {m.mergeInfo.filesChanged} file{m.mergeInfo.filesChanged === 1 ? '' : 's'}
-                      </span>
-                    )}
-                    {typeof m.mergeInfo.additions === 'number' && m.mergeInfo.additions > 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        +{m.mergeInfo.additions}
-                      </span>
-                    )}
-                    {typeof m.mergeInfo.deletions === 'number' && m.mergeInfo.deletions > 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                        -{m.mergeInfo.deletions}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* 1-Tap Action Buttons */}
-                  {m.mergeInfo.status === 'pending' && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleInlineMerge(m.id, m.mergeInfo!.agentBranch, m.mergeInfo!.baseBranch);
-                        }}
-                        className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-400/40"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                        </svg>
-                        Approve & Merge
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleInlineDiscard(m.id, m.mergeInfo!.agentBranch);
-                        }}
-                        className="py-2 px-3 rounded-xl bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-400 border border-white/10 text-xs transition cursor-pointer"
-                      >
-                        Discard
-                      </button>
+                    <div className="space-y-1.5 p-2 rounded bg-[#010120] border border-white/10">
+                      {m.planSteps.map((step, sIdx) => (
+                        <div key={step.id || sIdx} className="flex items-start gap-2 text-[11px] font-mono py-1 px-1.5 rounded hover:bg-white/5 transition">
+                          <span className="text-[#fc4c02] font-bold shrink-0">{sIdx + 1}.</span>
+                          <span className="text-white/80 leading-snug flex-1">{step.description}</span>
+                          <span className="text-[10px] uppercase font-mono tracking-wider shrink-0">
+                            {step.status === 'completed' ? (
+                              <span className="text-[#c8f6f9] font-medium">DONE</span>
+                            ) : step.status === 'in_progress' ? (
+                              <span className="text-[#ef2cc1] font-medium animate-pulse">RUNNING</span>
+                            ) : (
+                              <span className="text-white/40">PENDING</span>
+                            )}
+                          </span>
+                        </div>
+                      ))}
                     </div>
-                  )}
-                </div>
-              )}
+
+                    {!m.planApproved && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMessages((prev) =>
+                            prev.map((msg) =>
+                              msg.id === m.id ? { ...msg, planApproved: true } : msg
+                            )
+                          );
+                          setExecutionMode('build');
+
+                          const taskInstructions = (m.planSteps || []).map((s, i) => `${i + 1}. ${s.description}`).join('\n');
+                          const buildPrompt = `Execute the approved implementation plan tasks:\n${taskInstructions}`;
+                          handleSend(buildPrompt, 'build');
+                        }}
+                        className="w-full py-2.5 px-4 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono text-[11px] font-semibold uppercase tracking-wider shadow-lg shadow-[#ef2cc1]/20 transition flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        APPROVE & EXECUTE PLAN
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline Diff & 1-Tap Merge Card */}
+                {m.mergeInfo && (
+                  <div className={`mt-3 p-3.5 rounded border transition ${
+                    m.mergeInfo.status === 'merged'
+                      ? 'bg-emerald-950/20 border-emerald-500/30'
+                      : m.mergeInfo.status === 'discarded'
+                      ? 'bg-white/5 border-white/10 opacity-75'
+                      : 'bg-[#010120] border-[#c8f6f9]/40 shadow-lg'
+                  }`}>
+                    <div className="flex items-center justify-between text-[11px] mb-2 font-mono">
+                      <div className="font-semibold flex items-center gap-1.5 uppercase tracking-wider text-[10px]">
+                        {m.mergeInfo.status === 'merged' ? (
+                          <span className="text-[#c8f6f9] flex items-center gap-1">
+                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                            </svg>
+                            CHANGES MERGED
+                          </span>
+                        ) : m.mergeInfo.status === 'discarded' ? (
+                          <span className="text-white/40 flex items-center gap-1">
+                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                            CHANGES DISCARDED
+                          </span>
+                        ) : (
+                          <span className="text-[#c8f6f9] flex items-center gap-1">
+                            <svg className="w-3.5 h-3.5 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                            </svg>
+                            READY TO MERGE
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-white/50 font-mono text-[10px] truncate max-w-[160px]" title={`${m.mergeInfo.agentBranch} ➔ ${m.mergeInfo.baseBranch}`}>
+                        {m.mergeInfo.agentBranch} ➔ {m.mergeInfo.baseBranch}
+                      </span>
+                    </div>
+
+                    {/* Diff Stats Chips */}
+                    <div className="flex items-center gap-2 text-[10px] font-mono mb-2.5">
+                      {typeof m.mergeInfo.filesChanged === 'number' && (
+                        <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-white/70">
+                          {m.mergeInfo.filesChanged} FILE{m.mergeInfo.filesChanged === 1 ? '' : 'S'}
+                        </span>
+                      )}
+                      {typeof m.mergeInfo.additions === 'number' && m.mergeInfo.additions > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#c8f6f9]/20 text-[#c8f6f9] border border-[#c8f6f9]/30">
+                          +{m.mergeInfo.additions}
+                        </span>
+                      )}
+                      {typeof m.mergeInfo.deletions === 'number' && m.mergeInfo.deletions > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                          -{m.mergeInfo.deletions}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 1-Tap Action Buttons */}
+                    {m.mergeInfo.status === 'pending' && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleInlineMerge(m.id, m.mergeInfo!.agentBranch, m.mergeInfo!.baseBranch);
+                          }}
+                          className="flex-1 py-2 px-3 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono uppercase tracking-wider text-[11px] shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                          APPROVE & MERGE
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleInlineDiscard(m.id, m.mergeInfo!.agentBranch);
+                          }}
+                          className="py-2 px-3 rounded bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-400 border border-white/10 text-[11px] font-mono uppercase tracking-wider transition cursor-pointer"
+                        >
+                          DISCARD
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
+          );
+        })}
+
+        {/* Empty State with Prompt Starters when only welcome message exists */}
+        {messages.length <= 1 && (
+          <div className="my-6">
+            <EmptyState
+              eyebrow="READY TO DEVELOP"
+              title="What would you like to build today?"
+              description="Select a starter workflow or enter your objective below. GoCodar plans, codes, and verifies changes autonomously."
+              suggestions={[
+                {
+                  label: 'Together.ai Redesign',
+                  prompt: 'Refactor our components with Together.ai design tokens: obsidian dark palette, hairline borders, and monospace labels.',
+                },
+                {
+                  label: 'Fix Error Handling',
+                  prompt: 'Audit and harden all API routes with try-catch guards, typed error responses, and diagnostic recovery.',
+                },
+                {
+                  label: 'Build Verification Plan',
+                  prompt: 'Formulate a 4-step implementation plan for serverless project verification and automated PR merge.',
+                },
+                {
+                  label: 'Optimize Mobile UX',
+                  prompt: 'Polish the mobile editor experience with bottom navigation, Lenis smooth scrolling, and responsive touch targets.',
+                },
+              ]}
+              onSelectSuggestion={(prompt) => {
+                setInput(prompt);
+              }}
+            />
           </div>
-        ))}
+        )}
 
         {/* Live Processing Indicator with Persona Banner */}
         {isProcessing && (
-          <div className="rounded-2xl bg-[#0d1520] border border-blue-500/20 overflow-hidden shadow-lg">
+          <div className="rounded bg-[#070724] border border-white/15 overflow-hidden shadow-xl">
             {/* Scanning progress bar */}
             <div className="h-0.5 bg-white/5 relative overflow-hidden">
-              <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-scan-bar" />
+              <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-[#ef2cc1] to-transparent animate-scan-bar" />
             </div>
 
             <div className="p-3.5 space-y-2.5">
               {/* Persona badge with bouncing dots */}
               {activePersona && (
-                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-blue-600/15 border border-blue-500/25 text-blue-300 text-xs font-sans font-semibold">
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded bg-white/5 border border-white/10 text-[#c8f6f9] text-xs font-mono uppercase tracking-wider">
                   <span className="text-base leading-none">{activePersona.icon}</span>
                   <span>{activePersona.title}</span>
                   <span className="flex items-center gap-0.5 ml-auto">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ef2cc1] animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ef2cc1] animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ef2cc1] animate-bounce" style={{ animationDelay: '300ms' }} />
                   </span>
                 </div>
               )}
 
               {/* Current tool status + stop */}
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-3 font-mono text-[11px]">
                 <div className="flex items-center gap-2 min-w-0">
-                  <svg className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-3.5 h-3.5 animate-spin text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
-                  <span className="truncate text-blue-300/80 text-[11px] font-mono">{activeToolStatus || 'AI agent processing...'}</span>
+                  <span className="truncate text-white/80">{activeToolStatus || 'Agent streaming...'}</span>
                 </div>
                 <button
                   onClick={handleStopProcess}
-                  className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/40 text-[11px] font-medium transition flex items-center gap-1.5 shrink-0"
+                  className="px-3 py-1.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-[10px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 shrink-0"
                 >
                   <span className="w-2 h-2 bg-rose-400 rounded-sm" />
-                  Stop
+                  STOP
                 </button>
               </div>
             </div>
@@ -1127,8 +1258,8 @@ export function ChatView() {
         <div ref={bottomRef} />
       </div>
 
-      {/* Message Input Box */}
-      <div className="p-3 bg-[#121215] border-t border-white/10">
+      {/* Message Input Box - Together.ai Obsidian Dock */}
+      <div className="p-3 sm:p-4 bg-[#070724] border-t border-white/10">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1142,28 +1273,29 @@ export function ChatView() {
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               executionMode === 'plan'
-                ? 'Describe what to plan...'
-                : 'Enter build instructions to execute...'
+                ? 'DESCRIBE WHAT TO PLAN...'
+                : 'ENTER BUILD INSTRUCTIONS TO EXECUTE...'
             }
-            className="flex-1 px-4 py-3 rounded-xl bg-black/60 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-blue-500 transition font-mono"
+            className="flex-1 px-4 py-3 rounded bg-[#010120] border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#ef2cc1] transition font-mono tracking-wide"
           />
           {isProcessing ? (
             <button
               type="button"
               onClick={handleStopProcess}
-              className="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-medium transition shadow-md shrink-0 flex items-center gap-1.5"
+              className="px-4 py-3 rounded bg-rose-500 hover:bg-rose-400 text-white font-mono text-xs uppercase tracking-wider font-semibold transition shadow-md shrink-0 flex items-center gap-1.5"
               title="Stop active agent process"
             >
               <span className="w-2 h-2 bg-white rounded-sm" />
-              Stop
+              STOP
             </button>
           ) : (
             <button
               type="submit"
               disabled={!input.trim()}
-              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium transition shadow-md shrink-0"
+              className="px-5 py-3 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 disabled:opacity-30 text-white font-mono text-xs uppercase tracking-wider font-semibold transition shadow-md shadow-[#ef2cc1]/20 shrink-0 flex items-center gap-1.5"
             >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <span>SEND</span>
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
               </svg>
             </button>

@@ -1,4 +1,4 @@
-export const DEFAULT_FALLBACK_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+export const DEFAULT_FALLBACK_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
 
 export const OPENAI_COMPATIBLE_ENDPOINTS: Record<string, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -16,35 +16,10 @@ export const DEFAULT_CLIENT_OPENROUTER_MODEL =
 export const DEFAULT_SERVER_OPENROUTER_MODEL =
   process.env.OPENROUTER_MODEL || process.env.NEXT_PUBLIC_OPENROUTER_MODEL || DEFAULT_FALLBACK_MODEL;
 
-export const RETIRED_MODEL_SLUGS = [
-  'anthropic/claude-3.5-sonnet',
-  'claude-3.5-sonnet',
-  'claude-3-5-sonnet',
-  'anthropic/claude-3.5-haiku',
-  'anthropic/claude-3-opus',
-  'anthropic/claude-3-sonnet',
-  'anthropic/claude-3-haiku',
-  'anthropic/claude-3.7-sonnet',
-  'google/gemini-pro-1.5',
-  'google/gemini-flash-1.5',
-  'google/gemini-2.0-flash-exp',
-  'google/gemini-flash-1.5-exp:free',
-  'deepseek/deepseek-r1:free',
-  'deepseek/deepseek-chat:free',
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'meta-llama/llama-3.1-405b-instruct:free',
-  'meta-llama/llama-3.1-405b-instruct:free',
-  'meta-llama/llama-3.1-70b-instruct:free',
-  'meta-llama/llama-3.1-8b-instruct:free',
-  'mistralai/mistral-7b-instruct:free',
-  'nvidia/llama-3.1-nemotron-70b-instruct:free',
-  'qwen/qwen-2.5-coder-32b-instruct:free',
-  'qwen/qwen-2.5-72b-instruct:free',
-  'google/gemini-2.0-flash-exp',
-  'mistralai/codestral-2501',
-  'mistralai/mistral-large-2411',
+export const RETIRED_MODEL_SLUGS: string[] = [
+  'openai/gpt-3.5-turbo-0301',
+  'openai/gpt-4-0314',
   'openai/o1-preview',
-  'openai/o1-mini',
 ];
 
 export function isRetiredModelSlug(slug: string): boolean {

@@ -5,6 +5,8 @@ import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
 import { recordRunInMemory } from '@/app/api/runs/status/route';
+import { buildRemoteMemoryContext } from '@/lib/memory/reader';
+import { compileSpecialistPrompt } from '@/lib/skills/registry';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -369,52 +371,65 @@ function sseChunk(data: object): Uint8Array {
 }
 
 // ── Orchestrator protocol parsers ───────────────────────────────────────────────
-// The Orchestrator AI replies with exactly one prefixed line:
-//   PLAN: task1 | task2 | task3
-//   TASK: <single next task>
-//   DONE: <summary>
+// Robust cleaning: strip <think> / <reasoning> blocks and markdown bold stars from prefixes.
+function cleanModelOutput(text: string): string {
+  let cleaned = (text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  cleaned = cleaned.replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '');
+  cleaned = cleaned.replace(/\*\*(PLAN|TASK|DONE|FEEDBACK|TASKS)(?:\s*\d*)?:\*\*/gi, '$1:');
+  return cleaned.trim();
+}
 
 function extractTaskList(text: string): string[] {
-  const jsonMatch = text.match(/\[\s*"[^"]*"(?:\s*,\s*"[^"]*")*\s*\]/);
+  const cleaned = cleanModelOutput(text);
+  const jsonMatch = cleaned.match(/\[\s*"[^"]*"(?:\s*,\s*"[^"]*")*\s*\]/);
   if (jsonMatch) {
     try {
       const arr = JSON.parse(jsonMatch[0]);
       if (Array.isArray(arr)) return arr.map((t) => String(t).trim()).filter(Boolean).slice(0, 6);
     } catch {}
   }
-  if (text.includes('|')) {
-    const parts = text
+  if (cleaned.includes('|')) {
+    const parts = cleaned
       .split('|')
       .map((s) => s.trim().replace(/^[-*\d.)\s]+/, ''))
       .filter(Boolean);
     if (parts.length) return parts.slice(0, 6);
   }
-  const lines = text
+  const lines = cleaned
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => /^(?:[-*]|\d+[.)]|TASK\b)/i.test(l))
     .map((l) => l.replace(/^(?:TASK\s*\d*\s*[:)>\-]\s*|[-*]\s*|\d+[.)]\s*)/i, '').trim())
     .filter(Boolean);
   if (lines.length) return lines.slice(0, 6);
-  const body = text.replace(/^PLAN\s*[:=]\s*/i, '').trim();
+  const body = cleaned.replace(/^PLAN\s*[:=]\s*/i, '').trim();
   if (body) return [body];
   return [];
 }
 
-function parseOrchestratorDecision(text: string): { type: 'plan' | 'task' | 'done' | 'unknown'; value?: string; tasks?: string[] } {
-  const t = text.trim();
-  const firstLine = t.split('\n')[0].trim();
+function parseOrchestratorDecision(rawText: string): { type: 'plan' | 'task' | 'done' | 'unknown'; value?: string; tasks?: string[] } {
+  const t = cleanModelOutput(rawText);
+  const lines = t.split('\n').map((l) => l.trim()).filter(Boolean);
 
-  if (/^DONE\b/i.test(firstLine) || /\bNO MORE TASKS\b/i.test(t)) {
-    return { type: 'done', value: t.replace(/^DONE\s*[:=-]?\s*/i, '').trim() };
+  // Check the first few lines for explicit commands
+  for (const line of lines.slice(0, 4)) {
+    if (/^DONE\b/i.test(line) || /\bNO MORE TASKS\b/i.test(line)) {
+      return { type: 'done', value: t.replace(/^[\s\S]*?DONE\s*[:=-]?\s*/i, '').trim() || 'Task completed successfully.' };
+    }
+    if (/^PLAN\b/i.test(line)) {
+      const body = t.replace(/^[\s\S]*?PLAN\s*[:=]\s*/i, '');
+      return { type: 'plan', tasks: extractTaskList(body) };
+    }
+    if (/^(?:NEXT\s*)?TASK\b/i.test(line)) {
+      return { type: 'task', value: line.replace(/^(?:NEXT\s*)?TASK\s*\d*\s*[:)>\-=]\s*/i, '').trim() };
+    }
   }
-  if (/^PLAN\b/i.test(firstLine)) {
-    const body = t.replace(/^PLAN\s*[:=]\s*/i, '');
-    return { type: 'plan', tasks: extractTaskList(body) };
+
+  // Fallback checks
+  if (/\bDONE\b/i.test(t) && (t.includes('completed') || t.includes('finished') || t.includes('successfully committed'))) {
+    return { type: 'done', value: t.replace(/^[\s\S]*?DONE\s*[:=-]?\s*/i, '').trim() };
   }
-  if (/^TASK\b/i.test(firstLine)) {
-    return { type: 'task', value: t.replace(/^TASK\s*[:)>\-=]\s*/i, '').trim() };
-  }
+
   const taskMatch = t.match(/(?:NEXT\s*)?TASK\s*\d*\s*[:)>\-]\s*([^\n]+)/i);
   if (taskMatch) return { type: 'task', value: taskMatch[1].trim() };
   const tasks = extractTaskList(t);
@@ -424,7 +439,8 @@ function parseOrchestratorDecision(text: string): { type: 'plan' | 'task' | 'don
 
 // Worker replies with FEEDBACK: ... optionally followed by a TASKS: list it derived
 // from the files it read. Split the two so the orchestrator can keep the task list.
-function parseWorkerFeedback(text: string): { feedback: string; tasks: string[] } {
+function parseWorkerFeedback(rawText: string): { feedback: string; tasks: string[] } {
+  const text = cleanModelOutput(rawText);
   const tasksMatch = text.match(/TASKS\s*[:=]?\s*([\s\S]+)/i);
   if (tasksMatch) {
     const feedback =
@@ -546,7 +562,8 @@ export async function POST(req: NextRequest) {
 
       try {
         const lastUserPrompt = [...clientMessages].reverse().find((m: any) => m.role === 'user')?.content || '';
-        const persona = detectSkillPersona(lastUserPrompt);
+        const specialist = compileSpecialistPrompt(lastUserPrompt);
+        const persona = specialist.persona;
 
         enqueue({ type: 'start' });
         enqueue({
@@ -587,9 +604,18 @@ export async function POST(req: NextRequest) {
           } catch {}
         }
 
-        const contextBlock = `${repo ? `You are attached to repository: ${repo} (branch: ${branch}).\n\n` : ''}${repoTree ? `Repository file tree:\n${repoTree}\n` : ''}${autoContext ? `\nKEY FILE CONTENTS (read by GoCodar so you don't need to re-read them):\n${autoContext}\n` : ''}`;
+        let remoteMemory = '';
+        if (repo) {
+          try {
+            remoteMemory = await buildRemoteMemoryContext(repo, branch, githubToken);
+          } catch {}
+        }
+
+        const contextBlock = `${repo ? `You are attached to repository: ${repo} (branch: ${branch}).\n\n` : ''}${repoTree ? `Repository file tree:\n${repoTree}\n` : ''}${autoContext ? `\nKEY FILE CONTENTS (read by GoCodar so you don't need to re-read them):\n${autoContext}\n` : ''}${remoteMemory ? `\n${remoteMemory}\n` : ''}`;
 
         const orchestratorSystem = `You are GoCodar's Orchestrator AI (${persona.title} ${persona.icon}). You are the planner. You NEVER do the work yourself - a separate Worker AI executes every change and commits it to GitHub. Your ONLY job is to assign work, one task at a time.
+
+${specialist.instructions}
 
 ${contextBlock}
 USER REQUEST:
@@ -617,6 +643,8 @@ Rules:
 - Never write code, never describe a plan at length outside of DONE, never output anything except the single prefixed line.`;
 
         const workerSystem = `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
+
+${specialist.instructions}
 
 ${contextBlock}
 CRITICAL EXECUTION RULES:
@@ -684,7 +712,7 @@ ${executionMode === 'plan'
           )
           .filter((m: any) => m.content.trim().length > 0);
 
-        const MAX_ROUNDS = 20;
+        const MAX_ROUNDS = 12;
         let turn = 0;
         let role: 'orchestrator' | 'worker' = 'orchestrator';
         let taskSet: string[] = [];
@@ -858,6 +886,102 @@ ${executionMode === 'plan'
           });
           history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}` });
           role = 'worker';
+        };
+
+        const runVerification = async (): Promise<'queued' | VerificationResult | null> => {
+          if (
+            executionMode !== 'build' ||
+            !repo ||
+            writtenFileCount === 0 ||
+            process.env.GOCODAR_RUN_VERIFICATION === 'false'
+          ) {
+            return null;
+          }
+
+          const jobId = await enqueueVerificationJob({
+            repo,
+            branch: activeBranch,
+            token: githubToken,
+            runLogId: runLogId,
+          });
+          if (jobId) {
+            enqueue({
+              type: 'execution_queued',
+              detail: 'Build verification queued and running in the background',
+            });
+            await updateRunLog(runLogId, { verification_status: 'queued' });
+            return 'queued';
+          }
+
+          // Inline fallback: verify inside this request safely.
+          enqueue({ type: 'execution_started', detail: 'Verifying changes: checking build on agent branch' });
+          const vr = await verifyProjectBuild(repo, activeBranch, githubToken);
+          enqueue({
+            type: 'execution_completed',
+            ok: vr.ok,
+            stage: vr.stage,
+            detail: vr.output ? tail(vr.output, 1200) : undefined,
+          });
+          await updateRunLog(runLogId, {
+            verification_status: vr.ok ? 'passed' : `failed_${vr.stage}`,
+            verification_output: vr.output?.slice(0, 8000),
+          });
+          return vr;
+        };
+
+        const completeRun = async (rawSummary: string) => {
+          let summary = rawSummary;
+          if (executionMode === 'build' && writtenFileCount === 0) {
+            summary += '\n\nWarning: the run finished without writing any files.';
+          } else {
+            const remaining = pendingTasks.length + taskSet.length;
+            if (remaining > 0) summary += `\n\nWarning: ${remaining} planned task(s) were left unfinished.`;
+          }
+          const ver = await runVerification();
+          if (ver === 'queued') {
+            summary += `\n\nBuild verification is running in the background. The result will appear here shortly; check the Changes tab before merging ${activeBranch}.`;
+          } else if (ver && !ver.ok) {
+            summary += `\n\nVERIFICATION FAILED during ${vrStageLabel(ver.stage)} (exit code ${ver.exitCode ?? 'unknown'}). The changes are committed on the agent branch but did NOT build. Do not merge yet.`;
+          }
+          if (executionMode === 'build' && activeBranch !== branch) {
+            summary += `\n\nAll changes were committed to branch ${activeBranch} (based on ${branch}). Review the diff and merge when satisfied.`;
+          }
+          if (executionMode === 'plan') {
+            const extractedPlanTasks = extractTaskList(summary);
+            enqueue({
+              type: 'plan_ready',
+              summary,
+              tasks: extractedPlanTasks.length > 0 ? extractedPlanTasks : ['Review proposed architecture', 'Execute implementation in Build Mode'],
+            });
+          }
+
+          let mergeData: {
+            baseBranch: string;
+            agentBranch: string;
+            filesChanged: number;
+            additions: number;
+            deletions: number;
+          } | null = null;
+
+          if (executionMode === 'build' && repo && activeBranch !== branch) {
+            const diffStats = await getBranchCompareSummary(repo, branch, activeBranch, githubToken);
+            mergeData = {
+              baseBranch: branch,
+              agentBranch: activeBranch,
+              filesChanged: diffStats?.filesChanged ?? writtenFileCount,
+              additions: diffStats?.additions ?? 0,
+              deletions: diffStats?.deletions ?? 0,
+            };
+          }
+
+          await finalizeDone(summary, mergeData);
+          await updateRunLog(runLogId, {
+            status: ver && ver !== 'queued' && !ver.ok ? 'completed_verification_failed' : 'completed',
+            completion_summary: summary.slice(0, 4000),
+            files_written: writtenFileCount,
+            rounds: turn,
+            agent_branch: activeBranch,
+          });
         };
 
         while (turn < MAX_ROUNDS) {
@@ -1180,106 +1304,6 @@ ${executionMode === 'plan'
             return false;
           };
 
-          // Minimal execution gate: before declaring success, the changes must
-          // compile. Preferred path: queue a BACKGROUND verification job (no
-          // request-time budget) processed by /api/verification/tick. Fallback:
-          // inline verification when no database/queue is configured.
-          const runVerification = async (): Promise<'queued' | VerificationResult | null> => {
-            if (
-              executionMode !== 'build' ||
-              !repo ||
-              writtenFileCount === 0 ||
-              process.env.GOCODAR_RUN_VERIFICATION === 'false'
-            ) {
-              return null;
-            }
-
-            const jobId = await enqueueVerificationJob({
-              repo,
-              branch: activeBranch,
-              token: githubToken,
-              runLogId: runLogId,
-            });
-            if (jobId) {
-              enqueue({
-                type: 'execution_queued',
-                detail: 'Build verification queued and running in the background',
-              });
-              await updateRunLog(runLogId, { verification_status: 'queued' });
-              return 'queued';
-            }
-
-            // Inline fallback (local dev without Supabase): verify inside this request.
-            enqueue({ type: 'execution_started', detail: 'Verifying changes: cloning agent branch and building' });
-            const vr = await verifyProjectBuild(repo, activeBranch, githubToken);
-            enqueue({
-              type: 'execution_completed',
-              ok: vr.ok,
-              stage: vr.stage,
-              detail: vr.output ? tail(vr.output, 1200) : undefined,
-            });
-            await updateRunLog(runLogId, {
-              verification_status: vr.ok ? 'passed' : `failed_${vr.stage}`,
-              verification_output: vr.output?.slice(0, 8000),
-            });
-            return vr;
-          };
-
-          const completeRun = async (rawSummary: string) => {
-            let summary = rawSummary;
-            if (executionMode === 'build' && writtenFileCount === 0) {
-              summary += '\n\nWarning: the run finished without writing any files.';
-            } else {
-              const remaining = pendingTasks.length + taskSet.length;
-              if (remaining > 0) summary += `\n\nWarning: ${remaining} planned task(s) were left unfinished.`;
-            }
-            const ver = await runVerification();
-            if (ver === 'queued') {
-              summary += `\n\nBuild verification is running in the background. The result will appear here shortly; check the Changes tab before merging ${activeBranch}.`;
-            } else if (ver && !ver.ok) {
-              summary += `\n\nVERIFICATION FAILED during ${vrStageLabel(ver.stage)} (exit code ${ver.exitCode ?? 'unknown'}). The changes are committed on the agent branch but did NOT build. Do not merge yet.`;
-            }
-            if (executionMode === 'build' && activeBranch !== branch) {
-              summary += `\n\nAll changes were committed to branch ${activeBranch} (based on ${branch}). Review the diff and merge when satisfied.`;
-            }
-            if (executionMode === 'plan') {
-              const extractedPlanTasks = extractTaskList(summary);
-              enqueue({
-                type: 'plan_ready',
-                summary,
-                tasks: extractedPlanTasks.length > 0 ? extractedPlanTasks : ['Review proposed architecture', 'Execute implementation in Build Mode'],
-              });
-            }
-
-            let mergeData: {
-              baseBranch: string;
-              agentBranch: string;
-              filesChanged: number;
-              additions: number;
-              deletions: number;
-            } | null = null;
-
-            if (executionMode === 'build' && repo && activeBranch !== branch) {
-              const diffStats = await getBranchCompareSummary(repo, branch, activeBranch, githubToken);
-              mergeData = {
-                baseBranch: branch,
-                agentBranch: activeBranch,
-                filesChanged: diffStats?.filesChanged ?? writtenFileCount,
-                additions: diffStats?.additions ?? 0,
-                deletions: diffStats?.deletions ?? 0,
-              };
-            }
-
-            await finalizeDone(summary, mergeData);
-            await updateRunLog(runLogId, {
-              status: ver && ver !== 'queued' && !ver.ok ? 'completed_verification_failed' : 'completed',
-              completion_summary: summary.slice(0, 4000),
-              files_written: writtenFileCount,
-              rounds: turn,
-              agent_branch: activeBranch,
-            });
-          };
-
           if (decision.type === 'done') {
             if (forceImplementIfNeeded()) continue;
             await completeRun(decision.value || finalContent);
@@ -1309,8 +1333,12 @@ ${executionMode === 'plan'
         }
 
         if (turn >= MAX_ROUNDS) {
-          enqueue({ type: 'error', error: 'Agent loop reached the maximum number of rounds without completing all tasks.' });
-          await updateRunLog(runLogId, { status: 'failed', error_message: 'Max rounds reached.', rounds: turn });
+          if (writtenFileCount > 0) {
+            await completeRun('Completed assigned implementation tasks within serverless budget. Changes are committed to the agent branch.');
+          } else {
+            enqueue({ type: 'error', error: 'Agent execution turn limit reached without file changes. Please prompt the agent to proceed.' });
+            await updateRunLog(runLogId, { status: 'failed', error_message: 'Max rounds reached.', rounds: turn });
+          }
         }
       } catch (err: any) {
         enqueue({ type: 'error', error: err?.message || 'Agent stream failed.' });
