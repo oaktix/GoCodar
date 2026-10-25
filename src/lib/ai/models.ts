@@ -4,6 +4,7 @@ export interface AiModelOption {
   category?: string;
   contextWindow?: string;
   isFree?: boolean;
+  recommended?: boolean;
 }
 
 export const OPENROUTER_MODELS: AiModelOption[] = [

@@ -502,26 +502,46 @@ async function parseAndAutoStageCodeBlocks(
   stage: (path: string, content: string) => void
 ): Promise<string[]> {
   const stagedPaths: string[] = [];
-
-  // Models emit file blocks in two common shapes:
-  //   1. filename on the fence info line:      ```tsx src/App.tsx
-  //   2. path comment as the first inner line: // src/App.tsx
-  const patterns = [
-    /```[\w-]*[ \t]+([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})[ \t]*\r?\n([\s\S]*?)```/g,
-    /```[\w-]*\r?\n\s*(?:\/\/|\/\*|#|<!--)\s*([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})\s*(?:\*\/|-->)?\s*\r?\n([\s\S]*?)```/g,
-  ];
   const seen = new Set<string>();
 
-  for (const fileBlockRegex of patterns) {
-    fileBlockRegex.lastIndex = 0;
-    let match;
-    while ((match = fileBlockRegex.exec(text)) !== null) {
-      const filePath = match[1].trim();
+  const sanitizePath = (p: string): string => {
+    return p.replace(/[`"':*?<>|]/g, '').trim().replace(/^\.?\//, '');
+  };
+
+  const isValidPath = (p: string): boolean => {
+    return Boolean(p && p.length >= 3 && p.includes('.') && !p.includes(' ') && !p.includes('\n'));
+  };
+
+  // 1. Preceding file title line right above code block:
+  // e.g. ### `src/components/Header.tsx` or **File: src/App.tsx** or File: src/App.tsx
+  const precedingHeadingPattern = /(?:###?|##|\*\*|File:?|Update:?|Creating:?|Writing:?)\s*[`"]?([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})[`"]?\s*[:\-]?\s*\r?\n+```[\w-]*\r?\n([\s\S]*?)```/gi;
+  let match;
+  while ((match = precedingHeadingPattern.exec(text)) !== null) {
+    const rawPath = sanitizePath(match[1]);
+    const fileContent = match[2];
+    if (isValidPath(rawPath) && fileContent && !seen.has(rawPath) && fileContent.trim().length >= 6) {
+      seen.add(rawPath);
+      stage(rawPath, fileContent);
+      stagedPaths.push(rawPath);
+    }
+  }
+
+  // 2. Fence info variations: ```tsx:src/App.tsx, ```tsx src/App.tsx, ```tsx filepath="src/App.tsx"
+  const fenceInfoPatterns = [
+    /```[\w-]*[:= \t]+(?:filepath=|file=|path=)?["'`]?([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})["'`]?[ \t]*\r?\n([\s\S]*?)```/g,
+    /```[\w-]*\r?\n\s*(?:\/\/|\/\*|#|<!--)\s*(?:filepath:|file:|path:)?\s*["'`]?([a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,10})["'`]?\s*(?:\*\/|-->)?\s*\r?\n([\s\S]*?)```/g,
+  ];
+
+  for (const pattern of fenceInfoPatterns) {
+    pattern.lastIndex = 0;
+    while ((match = pattern.exec(text)) !== null) {
+      const rawPath = sanitizePath(match[1]);
       const fileContent = match[2];
-      if (!filePath || !fileContent || seen.has(filePath) || fileContent.trim().length < 6) continue;
-      seen.add(filePath);
-      stage(filePath.replace(/^\//, ''), fileContent);
-      stagedPaths.push(filePath);
+      if (isValidPath(rawPath) && fileContent && !seen.has(rawPath) && fileContent.trim().length >= 6) {
+        seen.add(rawPath);
+        stage(rawPath, fileContent);
+        stagedPaths.push(rawPath);
+      }
     }
   }
 
@@ -712,7 +732,7 @@ ${executionMode === 'plan'
           )
           .filter((m: any) => m.content.trim().length > 0);
 
-        const MAX_ROUNDS = 12;
+        const MAX_ROUNDS = 18;
         let turn = 0;
         let role: 'orchestrator' | 'worker' = 'orchestrator';
         let taskSet: string[] = [];
@@ -1336,8 +1356,28 @@ ${executionMode === 'plan'
           if (writtenFileCount > 0) {
             await completeRun('Completed assigned implementation tasks within serverless budget. Changes are committed to the agent branch.');
           } else {
-            enqueue({ type: 'error', error: 'Agent execution turn limit reached without file changes. Please prompt the agent to proceed.' });
-            await updateRunLog(runLogId, { status: 'failed', error_message: 'Max rounds reached.', rounds: turn });
+            const remainingTaskList = pendingTasks.length > 0 ? pendingTasks : taskSet;
+            const resumePrompt = remainingTaskList.length > 0
+              ? `Continue implementation now: write and commit files for: ${remainingTaskList.slice(0, 3).join(', ')}`
+              : `Proceed with implementing and committing the code changes to ${activeBranch} now.`;
+
+            const notice = `Execution turn limit reached (${turn} turns). Context and analysis have been preserved. You can continue implementation with 1 tap.`;
+            await streamWords(`\n\n${notice}`);
+            enqueue({
+              type: 'turn_limit_reached',
+              content: notice,
+              canResume: true,
+              suggestedPrompt: resumePrompt,
+              pendingTasks: remainingTaskList.slice(0, 5),
+              rounds: turn,
+            });
+            await updateRunLog(runLogId, {
+              status: 'turn_limit_reached',
+              completion_summary: notice,
+              rounds: turn,
+              agent_branch: activeBranch,
+            });
+            await finalizeDone(notice);
           }
         }
       } catch (err: any) {

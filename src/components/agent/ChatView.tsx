@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { gsap } from 'gsap';
 import { subscribeToPushNotifications, sendLocalNotification } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
@@ -11,6 +11,8 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 import { GradientText } from '@/components/ui/GradientText';
+import { SessionsHistoryDrawer, ChatSession } from './SessionsHistoryDrawer';
+import { ModelSwitcherModal } from './ModelSwitcherModal';
 
 export interface ToolActivity {
   id: string;
@@ -34,6 +36,10 @@ export interface ChatMessage {
   timestamp: string;
   mode?: 'plan' | 'build';
   status?: 'queued' | 'thinking' | 'done' | 'error' | 'stopped';
+  turnLimitReached?: boolean;
+  suggestedPrompt?: string;
+  rounds?: number;
+  isSystemNotice?: boolean;
   persona?: { title: string; icon: string };
   tools?: ToolActivity[];
   planSteps?: PlanStep[];
@@ -54,28 +60,178 @@ function cleanOutput(text: string): string {
 }
 
 export function ChatView() {
-  const { user } = useAuth();
-  
-  // Persistent Conversation Memory: restore previous chat history on mount
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+  const { user, connectAiKey } = useAuth();
+
+  const createDefaultSession = (initialModel?: string, initialProvider?: string): ChatSession => ({
+    id: `session_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: 'Workspace Chat',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    model: initialModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
+    provider: initialProvider || 'openrouter',
+    repo: user?.selectedRepo,
+    messages: [
+      {
+        id: '1',
+        sender: 'agent',
+        content: `Connected to ${initialProvider || 'OpenRouter'} using ${initialModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. Ready to read files, search code, and write directly to branch ${user?.selectedBranch || 'main'}.`,
+        timestamp: 'Just now',
+      },
+    ],
+  });
+
+  // Persistent Multi-Session Conversation Store
+  const [sessions, setSessions] = useState<ChatSession[]>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const saved = localStorage.getItem('gocodar_chat_messages');
+        const saved = localStorage.getItem('gocodar_chat_sessions_v1');
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
         }
+        // Backward-compatibility: migrate existing single-session messages
+        const oldSaved = localStorage.getItem('gocodar_chat_messages');
+        if (oldSaved) {
+          const parsedOld = JSON.parse(oldSaved);
+          if (Array.isArray(parsedOld) && parsedOld.length > 0) {
+            const firstUser = parsedOld.find((m: any) => m.sender === 'user');
+            const title = firstUser
+              ? firstUser.content.replace(/^\[Mode: (PLAN|BUILD)\]\n/, '').slice(0, 36)
+              : 'Previous Conversation';
+            return [
+              {
+                id: `session_${Date.now()}`,
+                title,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                model: user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
+                provider: user?.aiProvider || 'openrouter',
+                repo: user?.selectedRepo,
+                messages: parsedOld,
+              },
+            ];
+          }
+        }
       } catch {}
     }
-    return [
-      {
-        id: '1',
-        sender: 'agent',
-        content: `Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. Ready to read files, search code, and write directly to your repo.`,
-        timestamp: 'Just now',
-      },
-    ];
+    return [createDefaultSession(user?.aiModel, user?.aiProvider)];
   });
+
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const savedId = localStorage.getItem('gocodar_active_session_id');
+      if (savedId) return savedId;
+    }
+    return sessions[0]?.id || `session_${Date.now()}`;
+  });
+
+  const [isSessionsDrawerOpen, setIsSessionsDrawerOpen] = useState(false);
+  const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
+
+  // Active Session and derived messages
+  const activeSession = useMemo(() => {
+    return sessions.find((s) => s.id === activeSessionId) || sessions[0] || createDefaultSession(user?.aiModel, user?.aiProvider);
+  }, [sessions, activeSessionId, user?.aiModel, user?.aiProvider]);
+
+  const messages = activeSession.messages;
+
+  // Custom setMessages updater that updates activeSession within sessions
+  const setMessages = (updater: React.SetStateAction<ChatMessage[]>) => {
+    setSessions((prevSessions) => {
+      const currentId = activeSession?.id || activeSessionId;
+      return prevSessions.map((s) => {
+        if (s.id !== currentId) return s;
+        const newMessages = typeof updater === 'function' ? updater(s.messages) : updater;
+
+        // Auto-title from the first user prompt if still using default title
+        let newTitle = s.title;
+        if (s.title === 'Workspace Chat' || s.title === 'New Workspace Session' || s.title === 'Untitled Session') {
+          const firstUser = newMessages.find((m) => m.sender === 'user');
+          if (firstUser) {
+            newTitle = firstUser.content.replace(/^\[Mode: (PLAN|BUILD)\]\n/, '').slice(0, 36) + (firstUser.content.length > 36 ? '...' : '');
+          }
+        }
+
+        return {
+          ...s,
+          messages: newMessages,
+          title: newTitle,
+          updatedAt: Date.now(),
+        };
+      });
+    });
+  };
+
+  // Sync sessions & activeSessionId to localStorage
+  useEffect(() => {
+    if (typeof window !== 'undefined' && sessions.length > 0) {
+      try {
+        localStorage.setItem('gocodar_chat_sessions_v1', JSON.stringify(sessions));
+        localStorage.setItem('gocodar_active_session_id', activeSessionId);
+        const currentMsgs = sessions.find((s) => s.id === activeSessionId)?.messages;
+        if (currentMsgs) {
+          localStorage.setItem('gocodar_chat_messages', JSON.stringify(currentMsgs));
+        }
+      } catch {}
+    }
+  }, [sessions, activeSessionId]);
+
+  const handleNewSession = () => {
+    const fresh = createDefaultSession(user?.aiModel, user?.aiProvider);
+    setSessions((prev) => [fresh, ...prev]);
+    setActiveSessionId(fresh.id);
+    showToast('Started new conversation thread');
+  };
+
+  const handleSelectSession = (id: string) => {
+    setActiveSessionId(id);
+  };
+
+  const handleDeleteSession = (id: string) => {
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (remaining.length === 0) {
+        const fresh = createDefaultSession(user?.aiModel, user?.aiProvider);
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+      if (activeSessionId === id) {
+        setActiveSessionId(remaining[0].id);
+      }
+      return remaining;
+    });
+    showToast('Conversation deleted');
+  };
+
+  const handleRenameSession = (id: string, newTitle: string) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, title: newTitle, updatedAt: Date.now() } : s))
+    );
+    showToast('Conversation renamed');
+  };
+
+  const handleSelectModel = (modelId: string, modelProvider: string) => {
+    const activeKey = retrieveAiKey() || '';
+    connectAiKey(modelProvider, activeKey, modelId);
+
+    // Update active session model
+    setSessions((prev) =>
+      prev.map((s) => (s.id === activeSessionId ? { ...s, model: modelId, provider: modelProvider, updatedAt: Date.now() } : s))
+    );
+
+    const modelShort = modelId.split('/').pop() || modelId;
+    const sysNotice: ChatMessage = {
+      id: `sys_${Date.now()}`,
+      sender: 'agent',
+      content: `Switched AI model to ${modelShort} (${modelProvider}). Context & chat history preserved.`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      status: 'done',
+      isSystemNotice: true,
+    };
+
+    setMessages((prev) => [...prev, sysNotice]);
+    showToast(`Model switched to ${modelShort}`);
+  };
 
   const [input, setInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -421,19 +577,17 @@ export function ChatView() {
   };
 
   const handleClearHistory = () => {
-    if (confirm('Clear chat conversation history?')) {
+    if (confirm('Reset conversation messages for this thread?')) {
       const initMsg: ChatMessage[] = [
         {
           id: Date.now().toString(),
           sender: 'agent',
-          content: `Chat memory reset. Connected to ${user?.aiProvider || 'OpenRouter'} using ${user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. What would you like to build?`,
+          content: `Conversation reset. Connected to ${activeSession.provider || user?.aiProvider || 'OpenRouter'} using ${activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. What would you like to build?`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ];
       setMessages(initMsg);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('gocodar_chat_messages', JSON.stringify(initMsg));
-      }
+      showToast('Cleared conversation messages');
     }
   };
 
@@ -496,8 +650,8 @@ export function ChatView() {
         body: JSON.stringify({
           messages: history,
           mode: modeToUse,
-          provider: user?.aiProvider || 'openrouter',
-          model: user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
+          provider: activeSession.provider || user?.aiProvider || 'openrouter',
+          model: activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
           apiKey: aiKey || '',
           repo: user?.selectedRepo,
           branch: user?.selectedBranch || 'main',
@@ -739,7 +893,45 @@ export function ChatView() {
             } else if (event.type === 'execution_queued') {
               verificationQueuedRef.current = true;
               setActiveToolStatus('Build verification queued (running in background)...');
+            } else if (event.type === 'turn_limit_reached') {
+              setActiveToolStatus('');
+              if (typeof window !== 'undefined') {
+                localStorage.removeItem('gocodar_active_run');
+              }
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  return {
+                    ...msg,
+                    status: 'done',
+                    turnLimitReached: true,
+                    suggestedPrompt: event.suggestedPrompt,
+                    rounds: event.rounds,
+                  };
+                })
+              );
             } else if (event.type === 'error') {
+              const errStr = String(event.error || '');
+              if (errStr.toLowerCase().includes('turn limit reached') || errStr.toLowerCase().includes('max rounds')) {
+                setActiveToolStatus('');
+                if (typeof window !== 'undefined') {
+                  localStorage.removeItem('gocodar_active_run');
+                }
+                setMessages((prev) =>
+                  prev.map((msg) => {
+                    if (msg.id !== agentMsgId) return msg;
+                    return {
+                      ...msg,
+                      status: 'done',
+                      turnLimitReached: true,
+                      suggestedPrompt: 'Proceed with implementing the planned changes now.',
+                      rounds: 18,
+                    };
+                  })
+                );
+                break;
+              }
+
               streamFailed = true;
               setActiveToolStatus('');
               setMessages((prev) =>
@@ -747,7 +939,7 @@ export function ChatView() {
                   if (msg.id !== agentMsgId) return msg;
                   return {
                     ...msg,
-                    content: cleanOutput(event.error || 'Agent stream error'),
+                    content: msg.content ? `${msg.content}\n\n[Error]: ${cleanOutput(errStr)}` : cleanOutput(errStr || 'Agent stream error'),
                     status: 'error',
                   };
                 })
@@ -834,12 +1026,40 @@ export function ChatView() {
       )}
 
       {/* Header Bar - Together.ai Obsidian Chrome */}
-      <div className="px-4 py-3 bg-[#070724]/90 backdrop-blur-md border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-        {/* Mode Switcher */}
+      <div className="px-4 py-2.5 bg-[#070724]/90 backdrop-blur-md border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        {/* Left: Sessions & Thread Management */}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setIsSessionsDrawerOpen(true)}
+            className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-mono text-[11px] uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer"
+            title="View conversation history & sessions"
+          >
+            <svg className="w-3.5 h-3.5 text-[#c8f6f9]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+            </svg>
+            <span className="font-semibold">THREADS</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-[9px] text-white/70 font-mono">
+              {sessions.length}
+            </span>
+          </button>
+
+          <button
+            onClick={handleNewSession}
+            className="px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 hover:text-white font-mono text-[11px] uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
+            title="Start new conversation"
+          >
+            <svg className="w-3.5 h-3.5 text-[#ef2cc1]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            <span className="hidden sm:inline">NEW CHAT</span>
+          </button>
+        </div>
+
+        {/* Center: Mode Switcher */}
         <div className="flex items-center gap-1 bg-[#010120] p-1 rounded border border-white/10">
           <button
             onClick={() => setExecutionMode('plan')}
-            className={`px-3 py-1.5 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
+            className={`px-2.5 py-1 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
               executionMode === 'plan'
                 ? 'bg-[#c8f6f9] text-[#000000] shadow-sm'
                 : 'text-white/60 hover:text-white'
@@ -848,12 +1068,12 @@ export function ChatView() {
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
             </svg>
-            PLAN MODE
+            PLAN
           </button>
 
           <button
             onClick={() => setExecutionMode('build')}
-            className={`px-3 py-1.5 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
+            className={`px-2.5 py-1 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
               executionMode === 'build'
                 ? 'bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] text-white shadow-sm'
                 : 'text-white/60 hover:text-white'
@@ -862,35 +1082,43 @@ export function ChatView() {
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
             </svg>
-            BUILD MODE
+            BUILD
           </button>
         </div>
 
-        {/* Action controls & Model indicator */}
-        <div className="flex items-center gap-2">
+        {/* Right: Real-time Model Quick Switcher & Action controls */}
+        <div className="flex items-center gap-1.5">
+          {/* Interactive Model Quick Switcher Dropdown */}
+          <button
+            onClick={() => setIsModelPickerOpen(true)}
+            className="px-2.5 py-1 rounded bg-[#010120] hover:bg-[#070724] border border-white/10 hover:border-white/25 text-white/90 text-[11px] font-mono uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer group"
+            title="Click to switch AI model in real time"
+          >
+            <span className="w-2 h-2 rounded-full bg-[#c8f6f9] animate-pulse shrink-0" />
+            <span className="text-white/40 hidden md:inline">MODEL:</span>
+            <span className="font-semibold text-white max-w-[110px] sm:max-w-[150px] truncate">
+              {(activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL).split('/').pop()?.split(':')[0]}
+            </span>
+            <svg className="w-3 h-3 text-white/40 group-hover:text-white transition shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
           <button
             onClick={handleRescindAction}
             disabled={messages.length <= 1 || isProcessing}
-            className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white font-mono text-[11px] uppercase tracking-wider transition flex items-center gap-1.5"
-            title="Rescind last prompt action"
+            className="p-1.5 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white font-mono text-[11px] transition"
+            title="Rescind last action"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
             </svg>
-            RESCIND
           </button>
-
-          {/* Active Model Indicator with Together.ai Eyebrow styling */}
-          <div className="px-3 py-1 rounded bg-[#010120] border border-white/10 text-white/90 text-[11px] font-mono uppercase tracking-wider flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#c8f6f9] animate-pulse" />
-            <span className="text-white/40">MODEL:</span>
-            <span className="font-semibold text-white">{user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}</span>
-          </div>
 
           <button
             onClick={handleClearHistory}
             className="p-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/50 hover:text-rose-400 transition"
-            title="Clear conversation history"
+            title="Reset conversation messages"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -902,14 +1130,71 @@ export function ChatView() {
       {/* Messages Stream Body - with Lenis prevent attribute and GSAP ref */}
       <div ref={messageContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4" data-lenis-prevent>
         {messages.map((m) => {
+          // Render inline system notice (e.g. model switched)
+          if (m.isSystemNotice) {
+            return (
+              <div key={m.id} className="chat-message-item w-full flex justify-center my-1.5">
+                <div className="px-3 py-1 rounded-full bg-[#070724] border border-[#c8f6f9]/20 text-[#c8f6f9] font-mono text-[10px] uppercase tracking-wider flex items-center gap-2 shadow-sm">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#c8f6f9] animate-pulse" />
+                  <span>{m.content}</span>
+                </div>
+              </div>
+            );
+          }
+
+          // If turnLimitReached, render Turn Budget Checkpoint Card with 1-tap Continue action
+          if (m.turnLimitReached || (m.status === 'error' && m.content?.toLowerCase().includes('turn limit reached'))) {
+            return (
+              <div key={m.id} className="chat-message-item w-full max-w-xl self-start">
+                <div className="p-4 rounded-xl border border-[#ef2cc1]/30 bg-[#070724] space-y-3 shadow-lg shadow-[#ef2cc1]/5">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-7 h-7 rounded bg-[#ef2cc1]/20 flex items-center justify-center text-[#ef2cc1] shrink-0 mt-0.5">
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                      </svg>
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold font-mono uppercase tracking-wider text-white">
+                        Execution Turn Budget Checkpoint ({m.rounds || 18} Turns)
+                      </h4>
+                      <p className="text-[11px] text-white/70 leading-relaxed mt-0.5">
+                        The agent completed repository analysis and formulated changes. Context & notes are preserved. Continue implementation with 1 tap.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      onClick={() => handleSend(m.suggestedPrompt || 'Proceed with implementing and committing the planned changes now.', 'build')}
+                      disabled={isProcessing}
+                      className="py-2.5 px-4 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-95 text-white font-mono text-xs uppercase tracking-wider font-bold transition flex items-center gap-2 shadow-md shadow-[#ef2cc1]/20 cursor-pointer disabled:opacity-50"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                      </svg>
+                      ⚡ CONTINUE IMPLEMENTATION (1-TAP)
+                    </button>
+                    <button
+                      onClick={() => handleSend('Explain the planned modifications step by step before committing.', 'plan')}
+                      disabled={isProcessing}
+                      className="py-2 px-3 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white font-mono text-[11px] uppercase tracking-wider transition"
+                    >
+                      Review Plan First
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
           // Render Together.ai Error Card when message failed
           if (m.status === 'error') {
             return (
               <div key={m.id} className="chat-message-item w-full max-w-xl self-start">
                 <ErrorState
-                  title="Agent Execution Failed"
+                  title="Agent Execution Interrupted"
                   message={m.content || 'An error occurred during agent execution.'}
-                  diagnostics={m.tools?.map((t) => `${t.tool}: ${t.status} ${t.error || ''}`).join('\n')}
+                  diagnostics={m.tools?.map((t: ToolActivity) => `${t.tool}: ${t.status} ${t.error || ''}`).join('\n')}
                   onRetry={() => {
                     const lastUserMsg = [...messages].reverse().find((msg) => msg.sender === 'user');
                     if (lastUserMsg) {
@@ -993,7 +1278,7 @@ export function ChatView() {
                     <div className="text-white/40 font-mono text-[10px] uppercase tracking-wider mb-1">
                       AGENT SKILL EXECUTION
                     </div>
-                    {m.tools.map((t) => (
+                    {m.tools.map((t: ToolActivity) => (
                       <div key={t.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
                         <div className="flex items-center gap-2 truncate">
                           {t.status === 'running' && (
@@ -1046,7 +1331,7 @@ export function ChatView() {
                     </div>
 
                     <div className="space-y-1.5 p-2 rounded bg-[#010120] border border-white/10">
-                      {m.planSteps.map((step, sIdx) => (
+                      {m.planSteps.map((step: PlanStep, sIdx: number) => (
                         <div key={step.id || sIdx} className="flex items-start gap-2 text-[11px] font-mono py-1 px-1.5 rounded hover:bg-white/5 transition">
                           <span className="text-[#fc4c02] font-bold shrink-0">{sIdx + 1}.</span>
                           <span className="text-white/80 leading-snug flex-1">{step.description}</span>
@@ -1074,7 +1359,7 @@ export function ChatView() {
                           );
                           setExecutionMode('build');
 
-                          const taskInstructions = (m.planSteps || []).map((s, i) => `${i + 1}. ${s.description}`).join('\n');
+                          const taskInstructions = (m.planSteps || []).map((s: PlanStep, i: number) => `${i + 1}. ${s.description}`).join('\n');
                           const buildPrompt = `Execute the approved implementation plan tasks:\n${taskInstructions}`;
                           handleSend(buildPrompt, 'build');
                         }}
@@ -1302,6 +1587,27 @@ export function ChatView() {
           )}
         </form>
       </div>
+
+      {/* Sessions History Flyout Drawer */}
+      <SessionsHistoryDrawer
+        isOpen={isSessionsDrawerOpen}
+        onClose={() => setIsSessionsDrawerOpen(false)}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        onSelectSession={handleSelectSession}
+        onNewSession={handleNewSession}
+        onDeleteSession={handleDeleteSession}
+        onRenameSession={handleRenameSession}
+      />
+
+      {/* Real-time Model Quick Switcher Modal */}
+      <ModelSwitcherModal
+        isOpen={isModelPickerOpen}
+        onClose={() => setIsModelPickerOpen(false)}
+        currentModel={activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}
+        currentProvider={activeSession.provider || user?.aiProvider || 'openrouter'}
+        onSelectModel={handleSelectModel}
+      />
     </div>
   );
 }
