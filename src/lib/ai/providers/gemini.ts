@@ -10,19 +10,42 @@ export class GeminiAdapter implements AIProviderAdapter {
     }
   }
 
-  async listModels(apiKey: string): Promise<ModelMetaData[]> {
-    try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
-      const data = await res.json();
-      return (data.models || []).map((m: any) => ({
-        id: m.name.replace('models/', ''),
-        name: m.displayName || m.name,
-        provider: 'gemini',
-        contextWindow: m.inputTokenLimit,
-      }));
-    } catch {
-      return [];
+  async listModels(apiKey?: string): Promise<ModelMetaData[]> {
+    const keyToUse = apiKey || process.env.GEMINI_API_KEY;
+    if (keyToUse) {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${keyToUse}`);
+        if (res.ok) {
+          const data = await res.json();
+          const items = (data.models || []).filter((m: any) => {
+            const methods: string[] = m.supportedGenerationMethods || [];
+            return methods.includes('generateContent') && !m.name.includes('embedding') && !m.name.includes('aqa');
+          });
+
+          if (items.length > 0) {
+            return items.map((m: any) => ({
+              id: m.name.replace(/^models\//, ''),
+              name: m.displayName || m.name.replace(/^models\//, ''),
+              provider: 'gemini',
+              contextWindow: m.inputTokenLimit,
+              supportsVision: true,
+              supportsTools: true,
+            }));
+          }
+        }
+      } catch {
+        // Fallback below
+      }
     }
+
+    return [
+      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
+      { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
+      { id: 'gemini-2.0-flash-exp', name: 'Gemini 2.0 Flash (Experimental)', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
+      { id: 'gemini-1.5-pro-latest', name: 'Gemini 1.5 Pro', provider: 'gemini', contextWindow: 2097152, supportsVision: true, supportsTools: true },
+      { id: 'gemini-1.5-flash-latest', name: 'Gemini 1.5 Flash', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
+      { id: 'gemini-1.5-flash-8b', name: 'Gemini 1.5 Flash 8B', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
+    ];
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {

@@ -198,6 +198,44 @@ DONE: All components implemented and committed cleanly.`;
     assert.ok(decision.value?.includes('All components implemented'));
   });
 
+  console.log('\n▶ [6/6] Testing Real-Time Provider Models Architecture...');
+
+  await it('OpenRouter adapter provides live or fallback models in real time', async () => {
+    const { getAIProviderAdapter } = await import('./src/lib/ai/factory');
+    const adapter = getAIProviderAdapter('openrouter');
+    const models = await adapter.listModels();
+    assert.ok(Array.isArray(models));
+    assert.ok(models.length > 0);
+    assert.ok(models.some((m) => m.id.includes('llama') || m.id.includes('claude') || m.id.includes('deepseek')));
+  });
+
+  await it('OpenAI adapter provides chat/reasoning models', async () => {
+    const { getAIProviderAdapter } = await import('./src/lib/ai/factory');
+    const adapter = getAIProviderAdapter('openai');
+    const models = await adapter.listModels();
+    assert.ok(Array.isArray(models));
+    assert.ok(models.length > 0);
+    assert.ok(models.some((m) => m.id.includes('gpt-4o') || m.id.includes('o1')));
+  });
+
+  await it('Anthropic adapter provides Claude models', async () => {
+    const { getAIProviderAdapter } = await import('./src/lib/ai/factory');
+    const adapter = getAIProviderAdapter('anthropic');
+    const models = await adapter.listModels();
+    assert.ok(Array.isArray(models));
+    assert.ok(models.length > 0);
+    assert.ok(models.some((m) => m.id.includes('claude-3-5') || m.id.includes('claude-3-7')));
+  });
+
+  await it('Gemini adapter provides Gemini generation models', async () => {
+    const { getAIProviderAdapter } = await import('./src/lib/ai/factory');
+    const adapter = getAIProviderAdapter('gemini');
+    const models = await adapter.listModels();
+    assert.ok(Array.isArray(models));
+    assert.ok(models.length > 0);
+    assert.ok(models.some((m) => m.id.includes('gemini-')));
+  });
+
   console.log('\n====================================================');
   console.log(`📊 TEST RESULTS: ${passedTests} / ${totalTests} TESTS PASSED`);
   console.log('====================================================\n');

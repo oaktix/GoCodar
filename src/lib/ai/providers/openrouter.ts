@@ -13,22 +13,39 @@ export class OpenRouterAdapter implements AIProviderAdapter {
     }
   }
 
-  async listModels(apiKey: string): Promise<ModelMetaData[]> {
+  async listModels(apiKey?: string): Promise<ModelMetaData[]> {
     try {
-      const res = await fetch('https://openrouter.ai/api/v1/models', {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-      const data = await res.json();
-      return (data.data || []).map((m: any) => ({
-        id: m.id,
-        name: m.name || m.id,
-        provider: 'openrouter',
-        contextWindow: m.context_length,
-        supportsVision: m.architecture?.modality?.includes('image'),
-      }));
+      const headers: Record<string, string> = {};
+      if (apiKey && apiKey.trim()) {
+        headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      }
+      const res = await fetch('https://openrouter.ai/api/v1/models', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.data) && data.data.length > 0) {
+          return data.data.map((m: any) => ({
+            id: m.id,
+            name: m.name || m.id,
+            provider: 'openrouter',
+            contextWindow: m.context_length,
+            supportsVision: m.architecture?.modality?.includes('image'),
+            supportsTools: true,
+            supportsReasoning: m.id.includes('r1') || m.id.includes('reasoning') || m.id.includes('o1'),
+          }));
+        }
+      }
     } catch {
-      return [];
+      // Fallback below
     }
+
+    return [
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.3 70B Instruct', provider: 'openrouter', contextWindow: 128000, supportsTools: true },
+      { id: 'deepseek/deepseek-r1:free', name: '⚡ [FREE] DeepSeek: DeepSeek R1', provider: 'openrouter', contextWindow: 64000, supportsTools: true, supportsReasoning: true },
+      { id: 'qwen/qwen-2.5-coder-32b-instruct:free', name: '⚡ [FREE] Qwen: 2.5 Coder 32B Instruct', provider: 'openrouter', contextWindow: 128000, supportsTools: true },
+      { id: 'anthropic/claude-3.5-sonnet', name: 'Anthropic: Claude 3.5 Sonnet', provider: 'openrouter', contextWindow: 200000, supportsTools: true, supportsVision: true },
+      { id: 'openai/gpt-4o', name: 'OpenAI: GPT-4o', provider: 'openrouter', contextWindow: 128000, supportsTools: true, supportsVision: true },
+      { id: 'openai/gpt-4o-mini', name: 'OpenAI: GPT-4o Mini', provider: 'openrouter', contextWindow: 128000, supportsTools: true, supportsVision: true },
+    ];
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {

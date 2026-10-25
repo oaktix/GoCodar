@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
-import { PROVIDER_MODELS_MAP } from '@/lib/ai/models';
+import { PROVIDER_MODELS_MAP, AiModelOption } from '@/lib/ai/models';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { fetchLiveProviderModels } from '@/lib/ai/models-fetcher';
 import { ThemePreset, PRESET_COLORS } from '@/lib/theme/context';
 
 interface OnboardingWizardProps {
@@ -44,9 +45,32 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [aiProvider, setAiProvider] = useState(user?.aiProvider || 'openrouter');
   const [selectedModel, setSelectedModel] = useState(user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL);
   const [aiKey, setAiKey] = useState('');
+  const [liveModels, setLiveModels] = useState<AiModelOption[]>(() => PROVIDER_MODELS_MAP[aiProvider] || []);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [supabaseUrl, setSupabaseUrl] = useState(user?.supabaseUrl || '');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState(user?.supabaseAnonKey || '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Always fetch current and available models for selected provider in real time
+  useEffect(() => {
+    let isMounted = true;
+    setLoadingModels(true);
+    fetchLiveProviderModels(aiProvider, aiKey.trim() || undefined)
+      .then((models) => {
+        if (isMounted && models && models.length > 0) {
+          setLiveModels(models);
+          if (!models.some((m) => m.id === selectedModel)) {
+            setSelectedModel(models[0].id);
+          }
+        }
+      })
+      .finally(() => {
+        if (isMounted) setLoadingModels(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [aiProvider, aiKey]);
 
   // Fetch real repositories from GitHub if access token exists
   useEffect(() => {
@@ -394,13 +418,20 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">Target AI Model</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium text-white/70">Target AI Model</label>
+                  {loadingModels ? (
+                    <span className="text-[10px] text-[#c8f6f9] animate-pulse font-mono">Syncing live models...</span>
+                  ) : (
+                    <span className="text-[10px] text-white/40 font-mono">{liveModels.length} models available</span>
+                  )}
+                </div>
                 <select
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition font-mono"
                 >
-                  {(PROVIDER_MODELS_MAP[aiProvider] || []).map((m) => (
+                  {liveModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} {m.contextWindow ? `(${m.contextWindow})` : ''}
                     </option>

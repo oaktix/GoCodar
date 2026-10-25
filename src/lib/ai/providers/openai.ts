@@ -12,21 +12,63 @@ export class OpenAIAdapter implements AIProviderAdapter {
     }
   }
 
-  async listModels(apiKey: string): Promise<ModelMetaData[]> {
-    try {
-      const res = await fetch('https://api.openai.com/v1/models', {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-      const data = await res.json();
-      return (data.data || []).map((m: any) => ({
-        id: m.id,
-        name: m.id,
-        provider: 'openai',
-        supportsTools: true,
-      }));
-    } catch {
-      return [];
+  async listModels(apiKey?: string): Promise<ModelMetaData[]> {
+    const keyToUse = apiKey || process.env.OPENAI_API_KEY;
+    if (keyToUse) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/models', {
+          headers: { Authorization: `Bearer ${keyToUse}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const items = (data.data || []).filter((m: any) => {
+            const id = (m.id || '').toLowerCase();
+            return (
+              (id.startsWith('gpt-') || id.startsWith('o1') || id.startsWith('o3') || id.startsWith('chatgpt-')) &&
+              !id.includes('realtime') &&
+              !id.includes('audio') &&
+              !id.includes('transcription') &&
+              !id.includes('embedding')
+            );
+          });
+
+          // Sort prioritizing primary models first
+          items.sort((a: any, b: any) => {
+            const prio = (id: string) => {
+              if (id === 'gpt-4o') return 1;
+              if (id === 'gpt-4o-mini') return 2;
+              if (id.startsWith('o1')) return 3;
+              if (id.startsWith('o3')) return 4;
+              if (id.includes('turbo')) return 5;
+              return 10;
+            };
+            return prio(a.id) - prio(b.id);
+          });
+
+          if (items.length > 0) {
+            return items.map((m: any) => ({
+              id: m.id,
+              name: m.id,
+              provider: 'openai',
+              supportsTools: true,
+              supportsVision: m.id.includes('4o') || m.id.includes('vision'),
+              supportsReasoning: m.id.startsWith('o1') || m.id.startsWith('o3'),
+            }));
+          }
+        }
+      } catch {
+        // Fallback below
+      }
     }
+
+    return [
+      { id: 'gpt-4o', name: 'GPT-4o (Omni Flagship)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsVision: true },
+      { id: 'gpt-4o-mini', name: 'GPT-4o Mini (Fast & Cheap)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsVision: true },
+      { id: 'o1-preview', name: 'o1 Preview (Reasoning)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsReasoning: true },
+      { id: 'o1-mini', name: 'o1 Mini (Fast Reasoning)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsReasoning: true },
+      { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', provider: 'openai', contextWindow: 128000, supportsTools: true },
+      { id: 'gpt-3.5-turbo', name: 'GPT-3.5 Turbo', provider: 'openai', contextWindow: 16385, supportsTools: true },
+    ];
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {

@@ -22,8 +22,36 @@ export class AnthropicAdapter implements AIProviderAdapter {
     }
   }
 
-  async listModels(_apiKey: string): Promise<ModelMetaData[]> {
+  async listModels(apiKey?: string): Promise<ModelMetaData[]> {
+    const keyToUse = apiKey || process.env.ANTHROPIC_API_KEY;
+    if (keyToUse) {
+      try {
+        const res = await fetch('https://api.anthropic.com/v1/models', {
+          headers: {
+            'x-api-key': keyToUse,
+            'anthropic-version': '2023-06-01',
+          },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.data) && data.data.length > 0) {
+            return data.data.map((m: any) => ({
+              id: m.id,
+              name: m.display_name || m.id,
+              provider: 'anthropic',
+              contextWindow: 200000,
+              supportsVision: true,
+              supportsTools: true,
+            }));
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     return [
+      { id: 'claude-3-7-sonnet-latest', name: 'Claude 3.7 Sonnet', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
       { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
       { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', provider: 'anthropic', contextWindow: 200000, supportsVision: false, supportsTools: true },
       { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },

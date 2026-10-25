@@ -41,7 +41,7 @@ export interface AIStreamEvent {
 
 export interface AIProviderAdapter {
   validateCredential(apiKey: string): Promise<boolean>;
-  listModels(apiKey: string): Promise<ModelMetaData[]>;
+  listModels(apiKey?: string): Promise<ModelMetaData[]>;
   chat(apiKey: string, request: AIRequest): Promise<AIResponse>;
   stream(apiKey: string, request: AIRequest): AsyncIterable<AIStreamEvent>;
 }
