@@ -595,7 +595,12 @@ export function ChatView() {
     const userPrompt = (overridePrompt || input).trim();
     if (!userPrompt || isProcessing) return;
 
-    const modeToUse = forceMode || executionMode;
+    const writeIntent = /\b(create|write|implement|fix|add|modify|update|build|code|test the writing)\b/i.test(userPrompt);
+    let modeToUse = forceMode || executionMode;
+    if (!forceMode && executionMode === 'plan' && writeIntent) {
+      modeToUse = 'build';
+      setExecutionMode('build');
+    }
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(),

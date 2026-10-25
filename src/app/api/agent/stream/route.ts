@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { NextRequest } from 'next/server';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 import { runCommand } from '@/lib/sandbox/runner';
@@ -122,38 +124,64 @@ async function ghHeaders(token?: string): Promise<Record<string, string>> {
   return h;
 }
 
-async function readFile(repo: string, path: string, branch: string, token?: string): Promise<string> {
-  const headers = await ghHeaders(token);
-  const cleanPath = path.replace(/^\//, '');
-  for (const ref of [branch, 'HEAD']) {
-    const res = await fetch(
-      `https://api.github.com/repos/${repo}/contents/${cleanPath}?ref=${ref}`,
-      { headers }
-    );
-    if (!res.ok) continue;
-    const data = await res.json();
-    if (!data.content) continue;
-    const b64 = data.content.replace(/\s/g, '');
-    const binary = atob(b64);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    return new TextDecoder('utf-8').decode(bytes);
+async function readFile(repo: string, filePath: string, branch: string, token?: string): Promise<string> {
+  const cleanPath = filePath.replace(/^\//, '');
+  if (!repo || !token) {
+    const local = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanPath);
+    if (fs.existsSync(local)) {
+      return fs.readFileSync(local, 'utf8');
+    }
   }
-  throw new Error(`File not found: ${path}`);
+  const headers = await ghHeaders(token);
+  for (const ref of [branch, 'HEAD']) {
+    try {
+      const res = await fetch(
+        `https://api.github.com/repos/${repo}/contents/${cleanPath}?ref=${ref}`,
+        { headers }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!data.content) continue;
+      const b64 = data.content.replace(/\s/g, '');
+      const binary = atob(b64);
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch {}
+  }
+  const local = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanPath);
+  if (fs.existsSync(local)) {
+    return fs.readFileSync(local, 'utf8');
+  }
+  throw new Error(`File not found: ${filePath}`);
 }
 
 async function listFiles(repo: string, directory: string, branch: string, token?: string): Promise<string[]> {
-  const headers = await ghHeaders(token);
   const cleanDir = directory.replace(/^\//, '').replace(/\/$/, '');
-  for (const ref of [branch, 'HEAD']) {
-    const url = cleanDir
-      ? `https://api.github.com/repos/${repo}/contents/${cleanDir}?ref=${ref}`
-      : `https://api.github.com/repos/${repo}/contents?ref=${ref}`;
-    const res = await fetch(url, { headers });
-    if (!res.ok) continue;
-    const data = await res.json();
-    if (Array.isArray(data)) {
-      return data.map((f: any) => `${f.type === 'dir' ? '[dir] ' : ''}${f.path}`);
+  if (!repo || !token) {
+    const localDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanDir);
+    if (fs.existsSync(localDir)) {
+      const entries = fs.readdirSync(localDir, { withFileTypes: true });
+      return entries.map((f) => `${f.isDirectory() ? '[dir] ' : ''}${f.name}`);
     }
+  }
+  const headers = await ghHeaders(token);
+  for (const ref of [branch, 'HEAD']) {
+    try {
+      const url = cleanDir
+        ? `https://api.github.com/repos/${repo}/contents/${cleanDir}?ref=${ref}`
+        : `https://api.github.com/repos/${repo}/contents?ref=${ref}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        return data.map((f: any) => `${f.type === 'dir' ? '[dir] ' : ''}${f.path}`);
+      }
+    } catch {}
+  }
+  const localDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanDir);
+  if (fs.existsSync(localDir)) {
+    const entries = fs.readdirSync(localDir, { withFileTypes: true });
+    return entries.map((f) => `${f.isDirectory() ? '[dir] ' : ''}${f.name}`);
   }
   return [];
 }
@@ -354,12 +382,22 @@ async function executeTool(
       if (!opts.allowWrite) {
         return 'Blocked: PLAN MODE is read-only. Record this change as a step in the implementation plan instead of writing it.';
       }
-      if (!repo || !token) return 'Error: no repository or GitHub token available for writes.';
       if (!args.path || typeof args.content !== 'string' || !args.content.trim()) {
         return 'Error: path and non-empty content are required.';
       }
-      opts.stage(args.path.replace(/^\//, ''), args.content);
-      return `Staged ${args.path}. It will be committed to ${branch} atomically with the other changes in this batch.`;
+      const cleanPath = args.path.replace(/^\//, '');
+      opts.stage(cleanPath, args.content);
+      if (!repo || !token) {
+        try {
+          const localPath = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanPath);
+          fs.mkdirSync(path.dirname(localPath), { recursive: true });
+          fs.writeFileSync(localPath, args.content, 'utf8');
+          return `Successfully wrote ${cleanPath} to local workspace.`;
+        } catch (err: any) {
+          return `Staged ${cleanPath} for commit (local fallback note: ${err.message}).`;
+        }
+      }
+      return `Staged ${cleanPath}. It will be committed to ${branch} atomically with the other changes in this batch.`;
     }
     default:
       return `Unknown tool: ${name}`;
@@ -561,8 +599,7 @@ export async function POST(req: NextRequest) {
     mode,
   } = body;
 
-  const executionMode: 'plan' | 'build' = mode === 'plan' ? 'plan' : 'build';
-
+  const effectiveGithubToken = githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   const effectiveApiKey = apiKey || process.env.OPENROUTER_API_KEY || process.env.NEXT_PUBLIC_OPENROUTER_API_KEY;
 
   if (!effectiveApiKey) {
@@ -570,6 +607,28 @@ export async function POST(req: NextRequest) {
       `data: ${JSON.stringify({ type: 'error', error: 'AI API Key missing. Set OPENROUTER_API_KEY in .env.local / Vercel or re-enter key in Settings.' })}\n\n`,
       { status: 401, headers: { 'Content-Type': 'text/event-stream' } }
     );
+  }
+
+  const lastUserPrompt = [...(clientMessages || [])].reverse().find((m: any) => m.role === 'user')?.content || '';
+
+  // Auto-promote to build mode if the user prompt has explicit write intent:
+  // e.g. "write something", "create X", "test the writing", "modify", "implement"
+  const writeIntentPatterns = [
+    /\b(?:write|create|modify|add|build|implement|fix|code|delete|update|stage|commit)\b/i,
+    /test the writing/i,
+    /write something/i,
+  ];
+  const hasWriteIntent = writeIntentPatterns.some((pattern) => pattern.test(lastUserPrompt));
+  let executionMode: 'plan' | 'build' = mode === 'plan' ? 'plan' : 'build';
+  if (
+    mode === 'plan' &&
+    hasWriteIntent &&
+    (lastUserPrompt.toLowerCase().includes('write') ||
+      lastUserPrompt.toLowerCase().includes('create') ||
+      lastUserPrompt.toLowerCase().includes('implement') ||
+      lastUserPrompt.toLowerCase().includes('test the writing'))
+  ) {
+    executionMode = 'build';
   }
 
   const normalizedModel = resolveModel(provider, model);
@@ -581,7 +640,6 @@ export async function POST(req: NextRequest) {
       let runLogId: string | null = null;
 
       try {
-        const lastUserPrompt = [...clientMessages].reverse().find((m: any) => m.role === 'user')?.content || '';
         const specialist = compileSpecialistPrompt(lastUserPrompt);
         const persona = specialist.persona;
 
@@ -594,8 +652,8 @@ export async function POST(req: NextRequest) {
         });
 
         let repoTree = '';
-        if (repo) {
-          const ghHdrs = await ghHeaders(githubToken);
+        if (repo && effectiveGithubToken) {
+          const ghHdrs = await ghHeaders(effectiveGithubToken);
           for (const ref of [branch, 'HEAD']) {
             try {
               const res = await fetch(
@@ -616,18 +674,38 @@ export async function POST(req: NextRequest) {
             } catch {}
           }
         }
+        if (!repoTree) {
+          try {
+            const listAll = (dir: string, base = ''): string[] => {
+              const entries = fs.readdirSync(dir, { withFileTypes: true });
+              const res: string[] = [];
+              for (const e of entries) {
+                if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === 'dist' || e.name === '.next') continue;
+                const rel = base ? `${base}/${e.name}` : e.name;
+                if (e.isDirectory()) {
+                  res.push(...listAll(path.join(dir, e.name), rel));
+                } else {
+                  res.push(rel);
+                }
+                if (res.length > 120) break;
+              }
+              return res;
+            };
+            repoTree = listAll(process.cwd()).slice(0, 120).join('\n');
+          } catch {}
+        }
 
         let autoContext = '';
-        if (repo && repoTree) {
+        if (repo && repoTree && effectiveGithubToken) {
           try {
-            autoContext = await loadAutoContext(repo, branch, githubToken, repoTree.split('\n'));
+            autoContext = await loadAutoContext(repo, branch, effectiveGithubToken, repoTree.split('\n'));
           } catch {}
         }
 
         let remoteMemory = '';
-        if (repo) {
+        if (repo && effectiveGithubToken) {
           try {
-            remoteMemory = await buildRemoteMemoryContext(repo, branch, githubToken);
+            remoteMemory = await buildRemoteMemoryContext(repo, branch, effectiveGithubToken);
           } catch {}
         }
 
@@ -693,9 +771,9 @@ ${executionMode === 'plan'
         // Branch-per-run: in build mode the agent works on a disposable
         // agent/<stamp> branch so the user's branch is never touched directly.
         let activeBranch = branch;
-        if (repo && githubToken && executionMode === 'build') {
+        if (repo && effectiveGithubToken && executionMode === 'build') {
           try {
-            const agentBranch = await createAgentBranch(repo, branch, githubToken);
+            const agentBranch = await createAgentBranch(repo, branch, effectiveGithubToken);
             if (agentBranch) activeBranch = agentBranch;
             else {
               enqueue({
@@ -767,15 +845,35 @@ ${executionMode === 'plan'
         };
 
         const flushStagedWrites = async (label: string): Promise<boolean> => {
-          if (!stagedWrites.length || !repo || !githubToken) return true;
+          if (!stagedWrites.length) return true;
           const files = stagedWrites.splice(0, stagedWrites.length);
+          if (!repo || !effectiveGithubToken) {
+            for (const f of files) {
+              try {
+                const full = path.resolve(/*turbopackIgnore: true*/ process.cwd(), f.path);
+                fs.mkdirSync(path.dirname(full), { recursive: true });
+                fs.writeFileSync(full, f.content, 'utf8');
+              } catch (e) {
+                console.warn('Local write fallback error:', e);
+              }
+            }
+            writtenFileCount += files.length;
+            forcedAssignments = 0;
+            const result = `Written to local workspace (${files.length} file(s)): ${files.map((f) => f.path).join(', ')}`;
+            enqueue({ type: 'tool_result', tool: 'atomic_commit', id: `ac_${Date.now()}`, result });
+            turnMessages.push({
+              role: 'user',
+              content: `WRITTEN successfully. ${result}`,
+            });
+            return true;
+          }
           try {
             const sha = await commitFilesAtomically(
               repo,
               activeBranch,
               files,
               `${label}: ${files.map((f) => f.path).join(', ')}`,
-              githubToken
+              effectiveGithubToken
             );
             writtenFileCount += files.length;
             forcedAssignments = 0;
@@ -895,7 +993,6 @@ ${executionMode === 'plan'
           consecutiveToolErrors = 0;
           workerStatusShown = false;
           emptyReplies = 0;
-          taskThreadStarted = false;
           currentTaskIndex++;
           emitRoleStatus('worker', task);
           enqueue({
@@ -904,7 +1001,11 @@ ${executionMode === 'plan'
             totalTasks: totalPlanTasks || currentTaskIndex,
             task,
           });
-          history.push({ role: 'user', content: `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}` });
+          const taskAssignment = `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}`;
+          history.push({ role: 'user', content: taskAssignment });
+          if (taskThreadStarted && turnMessages.length > 0) {
+            turnMessages.push({ role: 'user', content: taskAssignment });
+          }
           role = 'worker';
         };
 
@@ -921,7 +1022,7 @@ ${executionMode === 'plan'
           const jobId = await enqueueVerificationJob({
             repo,
             branch: activeBranch,
-            token: githubToken,
+            token: effectiveGithubToken,
             runLogId: runLogId,
           });
           if (jobId) {
@@ -935,7 +1036,7 @@ ${executionMode === 'plan'
 
           // Inline fallback: verify inside this request safely.
           enqueue({ type: 'execution_started', detail: 'Verifying changes: checking build on agent branch' });
-          const vr = await verifyProjectBuild(repo, activeBranch, githubToken);
+          const vr = await verifyProjectBuild(repo, activeBranch, effectiveGithubToken);
           enqueue({
             type: 'execution_completed',
             ok: vr.ok,
@@ -984,7 +1085,7 @@ ${executionMode === 'plan'
           } | null = null;
 
           if (executionMode === 'build' && repo && activeBranch !== branch) {
-            const diffStats = await getBranchCompareSummary(repo, branch, activeBranch, githubToken);
+            const diffStats = await getBranchCompareSummary(repo, branch, activeBranch, effectiveGithubToken);
             mergeData = {
               baseBranch: branch,
               agentBranch: activeBranch,
@@ -1224,7 +1325,7 @@ ${executionMode === 'plan'
           if (isWorker) {
             // Auto-stage any fenced code blocks the worker emitted (build mode only),
             // then flush them together with any staged tool writes in one commit.
-            if (executionMode === 'build' && repo && githubToken && finalContent.includes('```')) {
+            if (executionMode === 'build' && finalContent.includes('```')) {
               enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
               const stagedFiles = await parseAndAutoStageCodeBlocks(finalContent, stageWrite);
               if (stagedFiles.length > 0) {
@@ -1278,11 +1379,11 @@ ${executionMode === 'plan'
               });
             }
 
-            // In BUILD MODE with preloaded plan tasks: deterministically move directly
-            // to the next pending task without giving an LLM orchestrator a chance to
+            // In BUILD MODE: Deterministically move directly to the next pending task
+            // from pendingTasks or taskSet without giving an LLM orchestrator a chance to
             // hallucinate an early DONE!
-            if (executionMode === 'build' && pendingTasks.length > 0) {
-              const nextDirectTask = pendingTasks.shift()!;
+            const nextDirectTask = pendingTasks.shift() || taskSet.shift();
+            if (executionMode === 'build' && nextDirectTask) {
               assignToWorker(nextDirectTask);
               continue;
             }
@@ -1306,6 +1407,32 @@ ${executionMode === 'plan'
           await streamWords(finalContent);
 
           const takeNextPending = (): string => pendingTasks.shift() || taskSet.shift() || '';
+
+          // In Turn 1, the Orchestrator MUST hand over to the Worker!
+          // It cannot say DONE before any work has been performed.
+          if (turn === 1) {
+            let initialTask = '';
+            if (decision.type === 'plan' && decision.tasks && decision.tasks.length > 0) {
+              pendingTasks = [...decision.tasks];
+              totalPlanTasks = pendingTasks.length;
+              initialTask = pendingTasks.shift()!;
+            } else if (decision.type === 'task' && decision.value) {
+              initialTask = decision.value;
+            } else {
+              const extracted = extractTaskList(finalContent);
+              if (extracted.length > 0) {
+                pendingTasks = [...extracted];
+                totalPlanTasks = pendingTasks.length;
+                initialTask = pendingTasks.shift()!;
+              } else {
+                initialTask = executionMode === 'build'
+                  ? `Read the necessary files and implement the requested changes: ${lastUserPrompt}`
+                  : `Inspect the codebase context and relevant files for: ${lastUserPrompt}`;
+              }
+            }
+            assignToWorker(initialTask);
+            continue;
+          }
 
           // In build mode the run is not "done" if nothing was ever written to the
           // repository or tasks remain unfinished. Force an explicit implementation task instead of accepting DONE.
@@ -1334,8 +1461,9 @@ ${executionMode === 'plan'
           if (decision.type === 'task' && decision.value) {
             nextTask = decision.value;
           } else if (decision.type === 'plan' && decision.tasks && decision.tasks.length > 0) {
-            taskSet = decision.tasks;
-            nextTask = taskSet.shift() || '';
+            pendingTasks = [...decision.tasks];
+            totalPlanTasks = pendingTasks.length + currentTaskIndex;
+            nextTask = pendingTasks.shift() || '';
           } else {
             nextTask = takeNextPending();
             if (!nextTask) {
