@@ -5,7 +5,7 @@ import {
   completeVerificationJob,
   decryptJobToken,
 } from '@/lib/sandbox/verification-queue';
-import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
+import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -45,7 +45,7 @@ async function processTick(): Promise<NextResponse> {
 
   if (job.run_log_id && process.env.NEXT_PUBLIC_SUPABASE_URL) {
     try {
-      await platformSupabaseAdmin
+      await getPlatformAdminClient()
         .from('agent_run_logs')
         .update({
           verification_status: result.ok ? 'passed' : `failed_${result.stage}`,

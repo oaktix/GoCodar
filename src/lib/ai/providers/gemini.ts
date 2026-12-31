@@ -11,7 +11,8 @@ export class GeminiAdapter implements AIProviderAdapter {
   }
 
   async listModels(apiKey?: string): Promise<ModelMetaData[]> {
-    const keyToUse = apiKey || process.env.GEMINI_API_KEY;
+    // BYOK only: never list with a platform key.
+    const keyToUse = apiKey;
     if (keyToUse) {
       try {
         const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${keyToUse}`);

@@ -1,58 +1,87 @@
 import { AiModelOption, PROVIDER_MODELS_MAP } from './models';
+import { UiError, describeUiError, uiErrorFromResponse, uiErrorFromUnknown } from '@/lib/errors/ui-errors';
 
-interface CacheEntry {
+export interface ProviderModelsResult {
   models: AiModelOption[];
-  timestamp: number;
+  /** live = provider list; static = offline fallback (unverified); none = nothing usable */
+  source: 'live' | 'static' | 'none';
+  error?: UiError;
 }
 
-const clientModelCache: Record<string, CacheEntry> = {};
-const CACHE_TTL_MS = 60 * 1000; // 1 minute client cache
+// Keyless catalog results are safe to cache briefly. Keyed results are never cached,
+// so a changed or revoked key is always re-checked.
+const keylessCache: Record<string, { models: AiModelOption[]; timestamp: number }> = {};
+const KEYLESS_TTL_MS = 60 * 1000;
 
 /**
- * Always fetch current and available models for each AI provider in real time.
- * Automatically handles CORS and caching.
+ * Fetch models for a provider, with explicit status. Used by UI surfaces that need to
+ * show an error or a "static list" notice instead of silently falling back.
  */
+export async function fetchProviderModels(
+  provider: string = 'openrouter',
+  apiKey?: string,
+  forceRefresh = false
+): Promise<ProviderModelsResult> {
+  const normProvider = provider.toLowerCase();
+  const key = apiKey?.trim() || '';
+
+  if (!key && !forceRefresh) {
+    const entry = keylessCache[normProvider];
+    if (entry && Date.now() - entry.timestamp < KEYLESS_TTL_MS && entry.models.length > 0) {
+      return { models: entry.models, source: 'live' };
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/ai/models?provider=${encodeURIComponent(normProvider)}`, {
+      headers: key ? { 'x-ai-key': key } : {},
+      cache: forceRefresh || key ? 'no-store' : 'default',
+    });
+
+    if (!res.ok) {
+      // Rejected key or provider failure: show the error, do NOT show a list that implies the key works.
+      return { models: [], source: 'none', error: await uiErrorFromResponse(res) };
+    }
+
+    const data = await res.json();
+    const models: AiModelOption[] = Array.isArray(data?.models) ? data.models : [];
+    if (models.length === 0) {
+      return { models: [], source: 'none', error: describeUiError('MODEL_UNAVAILABLE', 'The provider returned no models for this key.') };
+    }
+
+    if (!key) keylessCache[normProvider] = { models, timestamp: Date.now() };
+    return { models, source: data.source === 'static' ? 'static' : 'live' };
+  } catch (err) {
+    // Network failure: offer the static list, clearly marked, plus the error.
+    const fallback = (PROVIDER_MODELS_MAP[normProvider] || []).map((m) => ({ ...m, unverified: true }));
+    return {
+      models: fallback,
+      source: fallback.length > 0 ? 'static' : 'none',
+      error: uiErrorFromUnknown(err),
+    };
+  }
+}
+
+/** Back-compat wrapper: returns just the list. Prefer fetchProviderModels in new code. */
 export async function fetchLiveProviderModels(
   provider: string = 'openrouter',
   apiKey?: string,
   forceRefresh: boolean = false
 ): Promise<AiModelOption[]> {
-  const normProvider = provider.toLowerCase();
-  const cacheKey = `${normProvider}_${apiKey ? apiKey.slice(0, 8) : 'anon'}`;
+  const result = await fetchProviderModels(provider, apiKey, forceRefresh);
+  return result.models;
+}
 
-  // Check client memory cache if not forced
-  if (!forceRefresh && clientModelCache[cacheKey]) {
-    const entry = clientModelCache[cacheKey];
-    if (Date.now() - entry.timestamp < CACHE_TTL_MS && entry.models.length > 0) {
-      return entry.models;
-    }
+/**
+ * Check a key before saving it. Returns null when valid, or a UiError explaining why not.
+ * Uses the same server route, so it exercises the real provider endpoint.
+ */
+export async function validateProviderKey(provider: string, apiKey: string): Promise<UiError | null> {
+  const result = await fetchProviderModels(provider, apiKey, true);
+  if (result.error && result.source === 'none') return result.error;
+  if (result.error && result.source === 'static') {
+    // Could not reach the server to check the key: do not claim it is valid.
+    return result.error;
   }
-
-  try {
-    const headers: Record<string, string> = {};
-    if (apiKey && apiKey.trim()) {
-      headers['x-ai-key'] = apiKey.trim();
-    }
-
-    const res = await fetch(`/api/ai/models?provider=${encodeURIComponent(normProvider)}`, {
-      headers,
-      cache: forceRefresh ? 'no-store' : 'default',
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data && Array.isArray(data.models) && data.models.length > 0) {
-        clientModelCache[cacheKey] = {
-          models: data.models,
-          timestamp: Date.now(),
-        };
-        return data.models;
-      }
-    }
-  } catch (err) {
-    console.warn(`[ModelsFetcher] Failed to fetch real-time models for ${provider}:`, err);
-  }
-
-  // Graceful fallback to static definitions if network is offline
-  return PROVIDER_MODELS_MAP[normProvider] || [];
+  return null;
 }

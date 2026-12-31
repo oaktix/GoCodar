@@ -13,7 +13,8 @@ export class OpenAIAdapter implements AIProviderAdapter {
   }
 
   async listModels(apiKey?: string): Promise<ModelMetaData[]> {
-    const keyToUse = apiKey || process.env.OPENAI_API_KEY;
+    // BYOK only: never list with a platform key.
+    const keyToUse = apiKey;
     if (keyToUse) {
       try {
         const res = await fetch('https://api.openai.com/v1/models', {

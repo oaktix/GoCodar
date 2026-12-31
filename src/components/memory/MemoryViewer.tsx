@@ -44,12 +44,15 @@ export function MemoryViewer() {
         <h3 className="font-bold border-b border-[var(--border-color)] pb-2 mb-3">
           .agent/{activeDoc}.md
         </h3>
-        <p className="text-[var(--text-secondary)] italic text-xs mb-4">
-          This project memory is automatically retrieved by the GoCodar Context Engine during agent tasks.
+        <p className="text-[var(--text-secondary)] text-xs mb-4">
+          The agent reads and updates these files in your repository&apos;s <span className="font-mono">.agent/</span> folder.
         </p>
-        <pre className="font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
-          {`# ${activeDoc}\n\nNo manual overrides recorded for ${activeDoc}.md.\nThe agent runtime reads and updates this file whenever critical long-term decisions are made.`}
-        </pre>
+        <div className="rounded-xl border border-dashed border-[var(--border-color)] p-5 text-center space-y-1.5">
+          <p className="text-sm font-semibold text-[var(--text-primary)]">Nothing saved here yet</p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            {activeDoc}.md appears once the agent records something worth keeping. Memory is never written from secrets or keys.
+          </p>
+        </div>
       </div>
     </div>
   );

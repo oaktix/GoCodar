@@ -151,8 +151,9 @@ export function SessionsHistoryDrawer({
         {/* Sessions List */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2" data-lenis-prevent>
           {filteredSessions.length === 0 ? (
-            <div className="p-6 text-center text-white/40 text-xs">
-              No conversations found.
+            <div className="p-6 text-center text-xs text-white/50 space-y-1">
+              <p className="text-white/80 font-semibold">{search.trim() ? 'No matching conversations' : 'No conversations yet'}</p>
+              <p>{search.trim() ? 'Try a different search term.' : 'Start a new conversation to see it listed here.'}</p>
             </div>
           ) : (
             filteredSessions.map((session) => {

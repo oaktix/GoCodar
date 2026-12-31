@@ -1,21 +1,42 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
+/**
+ * Platform Supabase clients (GoCodar's own project, not the user's).
+ *
+ * Key model (Supabase API keys, replacing the legacy anon / service_role JWTs):
+ *   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY  sb_publishable_...  safe for the browser, RLS enforced
+ *   SUPABASE_SECRET_KEY                   sb_secret_...       server only, bypasses RLS
+ */
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || '';
+const secretKey = process.env.SUPABASE_SECRET_KEY || '';
+
+/** Public client: RLS applies. Used only where a user session is present. */
+export function getPlatformPublicClient(): SupabaseClient {
+  if (!supabaseUrl || !publishableKey) {
+    throw new Error('Platform Supabase is not configured: set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.');
+  }
+  return createClient(supabaseUrl, publishableKey, { auth: { persistSession: false } });
+}
 
 /**
- * Public client for client-side or anon API queries (RLS enforced)
+ * Admin client: bypasses RLS. Created lazily so a missing key fails with a clear
+ * message at the call site instead of breaking module import. Never falls back to
+ * the publishable key: a silent fallback hides misconfiguration.
  */
-export const platformSupabase = createClient(supabaseUrl, supabaseAnonKey);
+let adminClient: SupabaseClient | null = null;
 
-/**
- * Admin client for secure server-side operations (Service Role Key)
- * PRD § 13 & 14: Never expose this client or service key to the browser.
- */
-export const platformSupabaseAdmin = createClient(supabaseUrl, supabaseServiceKey || supabaseAnonKey, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false,
-  },
-});
+export function getPlatformAdminClient(): SupabaseClient {
+  if (adminClient) return adminClient;
+  if (!supabaseUrl || !secretKey) {
+    throw new Error('Platform Supabase admin is not configured: set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SECRET_KEY.');
+  }
+  if (secretKey.startsWith('sb_publishable_')) {
+    throw new Error('SUPABASE_SECRET_KEY contains a publishable key. Use the secret key (sb_secret_...).');
+  }
+  adminClient = createClient(supabaseUrl, secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  return adminClient;
+}

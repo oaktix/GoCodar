@@ -8,7 +8,7 @@ export class ManagedSandboxProvider implements SandboxProvider {
   private activeSandboxes: Map<string, { instance: SandboxInstance; tmpDir: string }> = new Map();
 
   /**
-   * Sanitizes environment variables to ensure secrets (SUPABASE_SERVICE_ROLE_KEY, master API keys)
+   * Sanitizes environment variables to ensure secrets (SUPABASE_SECRET_KEY, master API keys)
    * are NEVER passed into untrusted user code sandboxes.
    */
   private sanitizeEnv(customEnv?: Record<string, string>): Record<string, string> {
@@ -22,7 +22,7 @@ export class ManagedSandboxProvider implements SandboxProvider {
       for (const [key, val] of Object.entries(customEnv)) {
         // Strip sensitive platform credentials
         if (
-          !key.includes('SUPABASE_SERVICE_ROLE') &&
+          !key.includes('SUPABASE_SECRET') &&
           !key.includes('MASTER_SECRET') &&
           !key.includes('DATABASE_URL')
         ) {

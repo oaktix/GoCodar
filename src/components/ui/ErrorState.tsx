@@ -6,20 +6,31 @@ import { ShimmerBadge } from './ShimmerBadge';
 interface ErrorStateProps {
   title?: string;
   message: string;
+  /** What the user can do next, shown under the message. */
+  remedy?: string;
+  /** Extra reassurance, e.g. "Your repository was not changed." */
+  footnote?: string;
   diagnostics?: string;
   onRetry?: () => void;
   onDismiss?: () => void;
   actionLabel?: string;
+  /** Optional secondary action (e.g. "Switch model"). */
+  secondaryLabel?: string;
+  onSecondary?: () => void;
   className?: string;
 }
 
 export function ErrorState({
   title = 'Execution Interrupted',
   message,
+  remedy,
+  footnote,
   diagnostics,
   onRetry,
   onDismiss,
   actionLabel = 'RETRY OPERATION',
+  secondaryLabel,
+  onSecondary,
   className = '',
 }: ErrorStateProps) {
   const [showDiagnostics, setShowDiagnostics] = useState(false);
@@ -69,9 +80,20 @@ export function ErrorState({
 
           <h4 className="text-base font-semibold tracking-tight text-white mb-1">{title}</h4>
           <p className="text-xs text-white/70 leading-relaxed break-words">{message}</p>
+          {remedy && <p className="mt-1.5 text-xs text-[#c8f6f9]/80 leading-relaxed">{remedy}</p>}
+          {footnote && <p className="mt-1.5 text-[11px] text-white/45 leading-relaxed">{footnote}</p>}
 
           {/* Action CTAs */}
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            {onSecondary && secondaryLabel && (
+              <button
+                type="button"
+                onClick={onSecondary}
+                className="px-3.5 py-2 min-h-[36px] rounded-lg bg-white/5 hover:bg-white/10 text-white/85 border border-white/10 font-mono text-[11px] font-medium uppercase tracking-wider transition"
+              >
+                {secondaryLabel}
+              </button>
+            )}
             {onRetry && (
               <button
                 type="button"

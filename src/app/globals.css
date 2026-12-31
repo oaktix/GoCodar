@@ -110,10 +110,51 @@ html.lenis, html.lenis body {
   background: rgba(239, 44, 193, 0.4);
 }
 
-/* Smooth fade & micro-interactions */
-button, a {
-  transition: transform 140ms cubic-bezier(0.2, 0, 0.2, 1), background-color 140ms ease, opacity 140ms ease, border-color 140ms ease;
+/* Base interaction defaults. Inside @layer base so Tailwind utilities (e.g. transition-colors) still win. */
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  button,
+  a {
+    transition-property: transform, background-color, opacity, border-color, color;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
+    touch-action: manipulation;
+  }
+
+  /* Press feedback only where a finger or pen is used; avoid sticky hover-scale on desktop. */
+  @media (hover: none) {
+    button:active,
+    a:active {
+      transform: scale(0.98);
+    }
+  }
+
+  /* Keyboard focus must always be visible. */
+  :focus-visible {
+    outline: 2px solid #c8f6f9;
+    outline-offset: 2px;
+  }
 }
-button:active, a:active {
-  transform: scale(0.97);
+
+/* Reduced motion: stop decorative animation and long transitions for users who asked for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* Loading indicators still show progress; they are not decorative motion. */
+  .animate-spin,
+  .animate-pulse {
+    animation-duration: 1.5s !important;
+    animation-iteration-count: infinite !important;
+  }
 }

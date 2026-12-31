@@ -4,7 +4,11 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { PROVIDER_MODELS_MAP, AiModelOption } from '@/lib/ai/models';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
-import { fetchLiveProviderModels } from '@/lib/ai/models-fetcher';
+import { fetchProviderModels, validateProviderKey } from '@/lib/ai/models-fetcher';
+import { UiError } from '@/lib/errors/ui-errors';
+import { isSupabaseSecretKey } from '@/lib/supabase/user-client';
+import { ModelListSkeleton } from '@/components/ui/SkeletonLoader';
+import { FreeModelNotice, isFreeModelId } from '@/components/ui/FreeModelNotice';
 import { ThemePreset, PRESET_COLORS } from '@/lib/theme/context';
 
 interface OnboardingWizardProps {
@@ -47,28 +51,43 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [aiKey, setAiKey] = useState('');
   const [liveModels, setLiveModels] = useState<AiModelOption[]>(() => PROVIDER_MODELS_MAP[aiProvider] || []);
   const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState<UiError | null>(null);
+  const [modelsSource, setModelsSource] = useState<'live' | 'static' | 'none'>('live');
+  const [keyChecking, setKeyChecking] = useState(false);
   const [supabaseUrl, setSupabaseUrl] = useState(user?.supabaseUrl || '');
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState(user?.supabaseAnonKey || '');
+  const [supabasePublishableKey, setSupabasePublishableKey] = useState(user?.supabasePublishableKey || '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Always fetch current and available models for selected provider in real time
+  // Fetch models for the chosen provider. Debounced while the key is being typed, and stale
+  // responses are dropped, so out-of-order replies can never overwrite the current list.
   useEffect(() => {
-    let isMounted = true;
-    setLoadingModels(true);
-    fetchLiveProviderModels(aiProvider, aiKey.trim() || undefined)
-      .then((models) => {
-        if (isMounted && models && models.length > 0) {
-          setLiveModels(models);
-          if (!models.some((m) => m.id === selectedModel)) {
-            setSelectedModel(models[0].id);
-          }
-        }
-      })
-      .finally(() => {
-        if (isMounted) setLoadingModels(false);
-      });
+    let cancelled = false;
+    const timer = setTimeout(
+      () => {
+        setLoadingModels(true);
+        fetchProviderModels(aiProvider, aiKey.trim() || undefined)
+          .then((result) => {
+            if (cancelled) return;
+            setModelsError(result.error ?? null);
+            setModelsSource(result.source);
+            if (result.models.length > 0) {
+              setLiveModels(result.models);
+              if (!result.models.some((m) => m.id === selectedModel)) {
+                setSelectedModel(result.models[0].id);
+              }
+            } else {
+              setLiveModels([]);
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setLoadingModels(false);
+          });
+      },
+      aiKey.trim() ? 500 : 0
+    );
     return () => {
-      isMounted = false;
+      cancelled = true;
+      clearTimeout(timer);
     };
   }, [aiProvider, aiKey]);
 
@@ -122,20 +141,32 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
     setStep(5);
   };
 
-  const handleStep5AiKey = () => {
+  const handleStep5AiKey = async () => {
     const trimmedKey = aiKey.trim();
     if (!trimmedKey) {
-      setErrorMsg('Please attach an AI provider API Key to power your agent.');
+      setErrorMsg('Add your AI provider API key to power the agent. You can change it later in Settings.');
       return;
     }
     setErrorMsg(null);
+    // Test the key with the real provider before saving it.
+    setKeyChecking(true);
+    const problem = await validateProviderKey(aiProvider, trimmedKey);
+    setKeyChecking(false);
+    if (problem) {
+      setErrorMsg(`${problem.title}. ${problem.message} ${problem.remedy}`);
+      return;
+    }
     connectAiKey(aiProvider, trimmedKey, selectedModel);
     setStep(6);
   };
 
   const handleFinish = (skipSupabase = false) => {
-    if (!skipSupabase && supabaseUrl && supabaseAnonKey) {
-      connectSupabase(supabaseUrl, supabaseAnonKey);
+    if (!skipSupabase && supabaseUrl && supabasePublishableKey) {
+      if (isSupabaseSecretKey(supabasePublishableKey)) {
+        setErrorMsg('That is a secret key. Use the publishable key (sb_publishable_...) instead.');
+        return;
+      }
+      connectSupabase(supabaseUrl, supabasePublishableKey);
     }
     completeOnboarding();
     onComplete();
@@ -404,65 +435,109 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
 
             <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">AI Provider</label>
+                <label htmlFor="ob-provider" className="block text-xs font-medium text-white/70 mb-1.5">AI Provider</label>
                 <select
+                  id="ob-provider"
                   value={aiProvider}
-                  onChange={(e) => setAiProvider(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition"
+                  onChange={(e) => {
+                    setAiProvider(e.target.value);
+                    setErrorMsg(null);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] transition"
                 >
-                  <option value="openrouter">OpenRouter (Recommended - Access Claude, GPT-4, Gemini)</option>
-                  <option value="openai">OpenAI (GPT-4o, GPT-4 Turbo)</option>
-                  <option value="anthropic">Anthropic (Claude 3.5 Sonnet)</option>
-                  <option value="gemini">Google Gemini Pro</option>
+                  <option value="openrouter">OpenRouter (many models, includes free tier)</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="anthropic">Anthropic (Claude)</option>
+                  <option value="gemini">Google Gemini</option>
                 </select>
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-medium text-white/70">Target AI Model</label>
-                  {loadingModels ? (
-                    <span className="text-[10px] text-[#c8f6f9] animate-pulse font-mono">Syncing live models...</span>
-                  ) : (
-                    <span className="text-[10px] text-white/40 font-mono">{liveModels.length} models available</span>
+                  <label htmlFor="ob-model" className="block text-xs font-medium text-white/70">Model</label>
+                  {!loadingModels && liveModels.length > 0 && (
+                    <span className="text-[10px] text-white/40 font-mono">
+                      {modelsSource === 'live' ? `${liveModels.length} available` : 'built-in list'}
+                    </span>
                   )}
                 </div>
-                <select
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-[#2997ff] transition font-mono"
-                >
-                  {liveModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} {m.contextWindow ? `(${m.contextWindow})` : ''}
-                    </option>
-                  ))}
-                </select>
+
+                {modelsError && (
+                  <div role="alert" className="mb-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 space-y-1">
+                    <p className="font-semibold">{modelsError.title}</p>
+                    <p className="text-rose-300/80">{modelsError.message}</p>
+                  </div>
+                )}
+
+                {!modelsError && modelsSource === 'static' && !loadingModels && (
+                  <p role="status" className="mb-2 text-[11px] text-amber-300">
+                    Built-in list. Add your key to see the models your account can use.
+                  </p>
+                )}
+
+                {loadingModels && liveModels.length === 0 ? (
+                  <div className="rounded-2xl bg-black/40 border border-white/10">
+                    <ModelListSkeleton rows={3} />
+                  </div>
+                ) : liveModels.length === 0 ? (
+                  <p className="text-xs text-white/50 p-3 rounded-2xl border border-dashed border-white/15">
+                    No models are available for this provider yet. Check your key or try another provider.
+                  </p>
+                ) : (
+                  <select
+                    id="ob-model"
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] transition font-mono"
+                  >
+                    {liveModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} {m.contextWindow ? `(${m.contextWindow})` : ''}
+                        {m.unverified ? ' (unverified)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {isFreeModelId(selectedModel, liveModels.find((m) => m.id === selectedModel)?.isFree) && (
+                  <div className="mt-2">
+                    <FreeModelNotice />
+                  </div>
+                )}
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">API Key Secret</label>
+                <label htmlFor="ob-key" className="block text-xs font-medium text-white/70 mb-1.5">API key</label>
                 <input
+                  id="ob-key"
                   type="password"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={aiKey}
                   onChange={(e) => setAiKey(e.target.value)}
-                  placeholder={user?.aiKeyConnected ? '•••••••• (Attached)' : 'sk-or-v1-...'}
-                  className="w-full px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-xs text-white font-mono placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition"
+                  placeholder="Paste your API key"
+                  aria-describedby="ob-key-help"
+                  className="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-black/40 border border-white/10 text-xs text-white font-mono placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] transition"
                 />
+                <p id="ob-key-help" className="mt-1.5 text-[11px] text-white/45">
+                  We test the key with your provider before saving. It is stored encrypted and never shown again.
+                </p>
               </div>
             </div>
 
             <div className="flex gap-3">
               <button
                 onClick={() => setStep(4)}
-                className="py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white text-xs transition"
+                className="min-h-[44px] py-3 px-4 rounded-2xl font-semibold bg-white/10 hover:bg-white/20 text-white text-xs transition"
               >
                 Back
               </button>
               <button
                 onClick={handleStep5AiKey}
-                className="flex-1 py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-sm shadow-md"
+                disabled={keyChecking}
+                className="flex-1 min-h-[44px] py-3.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-60 text-white transition text-sm shadow-md"
               >
-                Save Key & Continue &rarr;
+                {keyChecking ? 'Checking key with provider…' : 'Test key & continue →'}
               </button>
             </div>
           </div>
@@ -489,12 +564,12 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-white/70 mb-1.5">Supabase Anon Key</label>
+                <label className="block text-xs font-medium text-white/70 mb-1.5">Publishable key</label>
                 <input
                   type="password"
-                  value={supabaseAnonKey}
-                  onChange={(e) => setSupabaseAnonKey(e.target.value)}
-                  placeholder="eyJhbGciOiJIUzI1Ni..."
+                  value={supabasePublishableKey}
+                  onChange={(e) => setSupabasePublishableKey(e.target.value)}
+                  placeholder="sb_publishable_..."
                   className="w-full px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white font-mono placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition"
                 />
               </div>

@@ -1,0 +1,17 @@
+﻿{
+  "name": "gocodar-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GoCodar background worker (Render web service). Keeps the service warm and runs queued jobs.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.3"
+  }
+}

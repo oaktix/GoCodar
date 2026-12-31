@@ -18,6 +18,32 @@ export interface UserSupabaseMetadata {
 }
 
 /**
+ * True when a key is a secret/service key. Secret keys (sb_secret_...) and legacy
+ * service_role JWTs must never be entered in the browser or stored client-side.
+ */
+export function isSupabaseSecretKey(key: string): boolean {
+  const k = key.trim();
+  if (k.startsWith('sb_secret_')) return true;
+  // Legacy JWT: decode the payload (no verification needed, we only read the role claim).
+  if (k.split('.').length === 3) {
+    try {
+      const payload = JSON.parse(atob(k.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      return payload?.role === 'service_role';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** True for keys that are safe to use in the browser (sb_publishable_... or a legacy anon JWT). */
+export function isSupabasePublishableKey(key: string): boolean {
+  const k = key.trim();
+  if (k.startsWith('sb_publishable_')) return true;
+  return !isSupabaseSecretKey(k) && k.split('.').length === 3;
+}
+
+/**
  * Extracts project ID from Supabase URL (e.g., https://xyz.supabase.co -> xyz)
  */
 export function extractSupabaseProjectId(url: string): string {
@@ -66,7 +92,7 @@ export async function validateUserSupabaseConnection(creds: UserSupabaseCredenti
     }
 
     return { valid: true };
-  } catch (err: any) {
-    return { valid: false, error: err.message || 'Connection failed' };
+  } catch (err: unknown) {
+    return { valid: false, error: err instanceof Error ? err.message : 'Connection failed' };
   }
 }

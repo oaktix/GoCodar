@@ -30,5 +30,12 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "skills"]
+  "exclude": [
+    "node_modules",
+    "skills",
+    "Agent Building Skills",
+    "apps",
+    "scratch",
+    "test-system-verification.ts"
+  ]
 }

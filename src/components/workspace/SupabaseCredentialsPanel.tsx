@@ -2,49 +2,57 @@
 
 import React, { useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
+import { isSupabasePublishableKey, isSupabaseSecretKey, validateUserSupabaseConnection } from '@/lib/supabase/user-client';
 
 export function SupabaseCredentialsPanel() {
   const { user, connectSupabase } = useAuth();
   const [projectUrl, setProjectUrl] = useState(user?.supabaseUrl || '');
-  const [anonKey, setAnonKey] = useState(user?.supabaseAnonKey || '');
-  const [serviceRoleKey, setServiceRoleKey] = useState('');
+  const [publishableKey, setPublishableKey] = useState(user?.supabasePublishableKey || '');
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isSaved, setIsSaved] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+
+  // Only the publishable key is accepted. Secret keys are server-only and must never be entered here.
+  const validateInputs = (): string | null => {
+    if (!projectUrl.trim() || !publishableKey.trim()) return 'Enter your project URL and publishable key.';
+    if (isSupabaseSecretKey(publishableKey)) {
+      return 'That is a secret key. Paste the publishable key instead (starts with sb_publishable_). Secret keys are never stored in the browser.';
+    }
+    if (!isSupabasePublishableKey(publishableKey)) {
+      return 'This does not look like a Supabase publishable key (expected sb_publishable_...).';
+    }
+    return null;
+  };
 
   const handleTestConnection = async () => {
-    setIsTesting(true);
     setTestResult(null);
+    const problem = validateInputs();
+    setKeyError(problem);
+    if (problem) return;
 
-    try {
-      if (!projectUrl || !anonKey) {
-        setTestResult({
-          success: false,
-          message: 'Please enter your Supabase Project URL and Anon Key.',
-        });
-        return;
-      }
-      setTestResult({
-        success: true,
-        message: 'Supabase project credentials validated successfully.',
-      });
-    } catch (err: any) {
-      setTestResult({
-        success: false,
-        message: err?.message || 'Network error while validating Supabase credentials.',
-      });
-    } finally {
-      setIsTesting(false);
-    }
+    setIsTesting(true);
+    const result = await validateUserSupabaseConnection({
+      supabaseUrl: projectUrl.trim(),
+      publishableKey: publishableKey.trim(),
+    });
+    setIsTesting(false);
+    setTestResult(
+      result.valid
+        ? { success: true, message: 'Connected. Your project answered the REST health check.' }
+        : { success: false, message: result.error || 'Could not reach this project. Check the URL and key.' }
+    );
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    connectSupabase(projectUrl, anonKey);
+    const problem = validateInputs();
+    setKeyError(problem);
+    if (problem) return;
+    connectSupabase(projectUrl.trim(), publishableKey.trim());
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2000);
   };
-
   return (
     <div className="p-6 rounded-3xl bg-[#1c1c1e] border border-white/10 text-white font-sans space-y-6">
       {/* Header */}
@@ -90,31 +98,31 @@ export function SupabaseCredentialsPanel() {
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-white/70 mb-1.5">Supabase Anon Key</label>
+          <label htmlFor="sb-pub" className="block text-xs font-medium text-white/70 mb-1.5">Publishable key</label>
           <input
+            id="sb-pub"
             type="password"
+            autoComplete="off"
+            spellCheck={false}
             required
-            value={anonKey}
-            onChange={(e) => setAnonKey(e.target.value)}
-            placeholder="eyJhbGciOiJIUzI1Ni..."
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition font-mono"
+            value={publishableKey}
+            onChange={(e) => {
+              setPublishableKey(e.target.value);
+              setKeyError(null);
+            }}
+            placeholder="sb_publishable_..."
+            aria-describedby="sb-pub-help"
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] transition font-mono"
           />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-white/70 mb-1.5">Supabase Service Role Key (Optional)</label>
-          <input
-            type="password"
-            value={serviceRoleKey}
-            onChange={(e) => setServiceRoleKey(e.target.value)}
-            placeholder="eyJhbGciOiJIUzI1Ni..."
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition font-mono"
-          />
-          <p className="text-[10px] text-white/40 mt-1">
-            Encrypted at rest using AES-256-GCM.
+          <p id="sb-pub-help" className="text-[10px] text-white/45 mt-1">
+            Safe to store on this device. Never paste a secret key (sb_secret_...) here.
           </p>
+          {keyError && (
+            <p role="alert" className="text-[11px] text-rose-400 mt-1.5">
+              {keyError}
+            </p>
+          )}
         </div>
-
         {/* Test Connection Output Feedback */}
         {testResult && (
           <div

@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
+import { UiError, describeUiError, uiErrorFromUnknown } from '@/lib/errors/ui-errors';
+import { ErrorState } from '@/components/ui/ErrorState';
 
 interface DeployStatus {
   status: 'idle' | 'deploying' | 'success' | 'error';
@@ -12,6 +14,7 @@ interface DeployStatus {
 export function DeploymentCenterPanel() {
   const { user } = useAuth();
   const [deploy, setDeploy] = useState<DeployStatus>({ status: 'idle', logs: [], liveUrl: null });
+  const [deployError, setDeployError] = useState<UiError | null>(null);
 
   const repo = user?.selectedRepo;
   const branch = user?.selectedBranch || 'main';
@@ -19,6 +22,7 @@ export function DeploymentCenterPanel() {
   // Reset if repo changes
   useEffect(() => {
     setDeploy({ status: 'idle', logs: [], liveUrl: null });
+    setDeployError(null);
   }, [repo]);
 
   // ── Gate: no repo selected ──
@@ -47,40 +51,37 @@ export function DeploymentCenterPanel() {
   }
 
   const handleDeploy = async () => {
-    setDeploy({ status: 'deploying', logs: [], liveUrl: null });
+    // No simulated progress: only report what the server actually did.
+    setDeploy({ status: 'deploying', logs: [`Requesting deploy of ${repo} @ ${branch}…`], liveUrl: null });
+    setDeployError(null);
 
-    const steps = [
-      `[1/4] Cloning ${repo} @ ${branch}...`,
-      '[2/4] Installing dependencies...',
-      '[3/4] Running production build (Turbopack)...',
-      '[4/4] Uploading to edge network...',
-    ];
-
-    for (let i = 0; i < steps.length; i++) {
-      await new Promise((r) => setTimeout(r, 900 + i * 300));
-      setDeploy((prev) => ({ ...prev, logs: [...prev.logs, steps[i]] }));
-    }
-
-    // Attempt real deploy via API
     try {
       const res = await fetch('/api/deploy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ repo, branch, token: user?.githubAccessToken }),
       });
-      const data = await res.json();
-      setDeploy((prev) => ({
-        ...prev,
-        status: res.ok ? 'success' : 'error',
-        logs: [...prev.logs, res.ok ? `✓ Deployed: ${data.url || 'live'}` : `✗ ${data.error || 'Deploy failed'}`],
-        liveUrl: data.url || null,
-      }));
-    } catch {
-      setDeploy((prev) => ({
-        ...prev,
-        status: 'error',
-        logs: [...prev.logs, '✗ Network error — check deploy API configuration.'],
-      }));
+      const data = await res.json().catch(() => ({}));
+      const serverMessage: string | undefined = data?.error?.message || (typeof data?.error === 'string' ? data.error : undefined);
+
+      if (res.ok && data?.url) {
+        setDeploy((prev) => ({ status: 'success', logs: [...prev.logs, `Deployed: ${data.url}`], liveUrl: data.url }));
+        return;
+      }
+
+      // Server refused, or reported success without a live URL (not a real deployment).
+      const err = res.ok
+        ? describeUiError(
+            'INTERNAL_ERROR',
+            'The server did not return a live URL, so nothing was deployed. Direct deploys may be disabled for this server.'
+          )
+        : describeUiError('INTERNAL_ERROR', serverMessage || 'The deploy request failed.');
+      setDeployError(err);
+      setDeploy((prev) => ({ status: 'error', logs: [...prev.logs, `Failed: ${err.message}`], liveUrl: null }));
+    } catch (err) {
+      const mapped = uiErrorFromUnknown(err);
+      setDeployError(mapped);
+      setDeploy((prev) => ({ status: 'error', logs: [...prev.logs, `Failed: ${mapped.message}`], liveUrl: null }));
     }
   };
 
@@ -142,7 +143,25 @@ export function DeploymentCenterPanel() {
           </div>
         </div>
 
+        {deployError && (
+          <ErrorState
+            title={deployError.title}
+            message={deployError.message}
+            remedy={deployError.remedy}
+            footnote="Your repository was not changed by this deploy attempt."
+            actionLabel="TRY AGAIN"
+            onRetry={handleDeploy}
+          />
+        )}
+
         {/* Terminal log */}
+        {deploy.status === 'idle' && deploy.logs.length === 0 && (
+          <div className="p-5 rounded-3xl border border-dashed border-white/15 text-center text-xs text-white/50 space-y-1">
+            <p className="text-white/80 font-semibold">Nothing deployed yet</p>
+            <p>Trigger a build to publish the selected branch. Progress from the server appears here.</p>
+          </div>
+        )}
+
         {deploy.logs.length > 0 && (
           <div className="p-4 rounded-3xl bg-black/80 border border-white/10 font-mono text-xs space-y-1.5 overflow-x-auto">
             <p className="text-white/30 text-[10px] mb-2 uppercase tracking-widest">Build Output</p>

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
+import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { buildError } from '@/lib/errors';
 
 // GET /api/health/supabase — Verifies live connectivity to your Supabase project
 export async function GET(req: NextRequest) {
   try {
-    const { data, error } = await platformSupabaseAdmin
+    const { data, error } = await getPlatformAdminClient()
       .from('workspaces')
       .select('count', { count: 'exact', head: true });
 
@@ -23,9 +23,9 @@ export async function GET(req: NextRequest) {
       url: process.env.NEXT_PUBLIC_SUPABASE_URL,
       message: 'Successfully connected to platform Supabase database.',
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      buildError('CONNECTION_FAILED', err.message || 'Supabase connection failed.'),
+      buildError('CONNECTION_FAILED', err instanceof Error ? err.message : 'Supabase connection failed.'),
       { status: 500 },
     );
   }

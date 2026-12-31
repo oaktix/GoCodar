@@ -1,4 +1,4 @@
-import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
+import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { encrypt, decrypt } from '@/lib/security/encryption';
 
 export const VERIFICATION_JOBS_TABLE = 'verification_jobs';
@@ -30,7 +30,7 @@ export async function enqueueVerificationJob(input: {
 }): Promise<string | null> {
   if (!hasDb()) return null;
   try {
-    const { data, error } = await platformSupabaseAdmin
+    const { data, error } = await getPlatformAdminClient()
       .from(VERIFICATION_JOBS_TABLE)
       .insert({
         repo: input.repo,
@@ -60,7 +60,7 @@ export async function claimNextVerificationJob(): Promise<VerificationJob | null
   if (!hasDb()) return null;
   try {
     const staleCutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-    const { data: candidates, error: selectErr } = await platformSupabaseAdmin
+    const { data: candidates, error: selectErr } = await getPlatformAdminClient()
       .from(VERIFICATION_JOBS_TABLE)
       .select('id, run_log_id, repo, agent_branch, status, github_token_encrypted, attempts')
       .or(`status.eq.queued,and(status.eq.claimed,claimed_at.lt.${staleCutoff})`)
@@ -70,7 +70,7 @@ export async function claimNextVerificationJob(): Promise<VerificationJob | null
     const candidate = candidates?.[0] as VerificationJob | undefined;
     if (!candidate) return null;
 
-    const { data: claimed, error: claimErr } = await platformSupabaseAdmin
+    const { data: claimed, error: claimErr } = await getPlatformAdminClient()
       .from(VERIFICATION_JOBS_TABLE)
       .update({ status: 'claimed', claimed_at: new Date().toISOString(), attempts: (candidate.attempts || 0) + 1 })
       .eq('id', candidate.id)
@@ -101,7 +101,7 @@ export async function completeVerificationJob(
 ): Promise<void> {
   if (!hasDb()) return;
   try {
-    await platformSupabaseAdmin
+    await getPlatformAdminClient()
       .from(VERIFICATION_JOBS_TABLE)
       .update({
         status: result.ok ? 'passed' : 'failed',

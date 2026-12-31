@@ -11,7 +11,7 @@ export class AnthropicAdapter implements AIProviderAdapter {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'claude-3-haiku-20240307',
+          model: 'claude-haiku-4-5-20251001',
           max_tokens: 1,
           messages: [{ role: 'user', content: 'ping' }],
         }),
@@ -23,7 +23,8 @@ export class AnthropicAdapter implements AIProviderAdapter {
   }
 
   async listModels(apiKey?: string): Promise<ModelMetaData[]> {
-    const keyToUse = apiKey || process.env.ANTHROPIC_API_KEY;
+    // BYOK only: never list with a platform key.
+    const keyToUse = apiKey;
     if (keyToUse) {
       try {
         const res = await fetch('https://api.anthropic.com/v1/models', {
@@ -50,11 +51,11 @@ export class AnthropicAdapter implements AIProviderAdapter {
       }
     }
 
+    // Static fallback (current models only). Never used when a key was rejected; see the models route.
     return [
-      { id: 'claude-3-7-sonnet-latest', name: 'Claude 3.7 Sonnet', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
-      { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
-      { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', provider: 'anthropic', contextWindow: 200000, supportsVision: false, supportsTools: true },
-      { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
+      { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', provider: 'anthropic', contextWindow: 1000000, supportsVision: true, supportsTools: true },
+      { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', provider: 'anthropic', contextWindow: 1000000, supportsVision: true, supportsTools: true },
+      { id: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
     ];
   }
 

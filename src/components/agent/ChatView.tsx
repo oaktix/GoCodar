@@ -13,6 +13,8 @@ import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 import { GradientText } from '@/components/ui/GradientText';
 import { SessionsHistoryDrawer, ChatSession } from './SessionsHistoryDrawer';
 import { ModelSwitcherModal } from './ModelSwitcherModal';
+import { classifyErrorText, describeUiError, UiErrorCode } from '@/lib/errors/ui-errors';
+import { FreeModelNotice, isFreeModelId } from '@/components/ui/FreeModelNotice';
 
 export interface ToolActivity {
   id: string;
@@ -40,6 +42,8 @@ export interface ChatMessage {
   suggestedPrompt?: string;
   rounds?: number;
   isSystemNotice?: boolean;
+  /** Set when the failure is known locally (e.g. no key connected). Otherwise classified from text. */
+  errorCode?: UiErrorCode;
   persona?: { title: string; icon: string };
   tools?: ToolActivity[];
   planSteps?: PlanStep[];
@@ -595,6 +599,22 @@ export function ChatView() {
     const userPrompt = (overridePrompt || input).trim();
     if (!userPrompt || isProcessing) return;
 
+    // Guard: the agent runs only on the user's own key. Show the remedy instead of a failed request.
+    if (!user?.aiKeyConnected) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          sender: 'agent',
+          content: '',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: 'error',
+          errorCode: 'NOT_CONNECTED',
+        },
+      ]);
+      return;
+    }
+
     const writeIntent = /\b(create|write|implement|fix|add|modify|update|build|code|test the writing)\b/i.test(userPrompt);
     let modeToUse = forceMode || executionMode;
     if (!forceMode && executionMode === 'plan' && writeIntent) {
@@ -946,6 +966,7 @@ export function ChatView() {
                     ...msg,
                     content: msg.content ? `${msg.content}\n\n[Error]: ${cleanOutput(errStr)}` : cleanOutput(errStr || 'Agent stream error'),
                     status: 'error',
+                    errorCode: event.code === 'NOT_CONNECTED' ? 'NOT_CONNECTED' : msg.errorCode,
                   };
                 })
               );
@@ -1194,18 +1215,35 @@ export function ChatView() {
 
           // Render Together.ai Error Card when message failed
           if (m.status === 'error') {
+            // Map to a known error (explicit code, or classified from the message) so the user gets a remedy.
+            const err = describeUiError(m.errorCode ?? classifyErrorText(m.content || ''));
+            const needsKey = err.code === 'NOT_CONNECTED' || err.code === 'PROVIDER_AUTH_ERROR';
+            const canRetry = err.actions.includes('retry');
+            const canSwitchModel = err.actions.includes('switch_model');
+            const rawDetails = [m.content, ...(m.tools?.map((t: ToolActivity) => `${t.tool}: ${t.status} ${t.error || ''}`) ?? [])]
+              .filter(Boolean)
+              .join('\n');
             return (
               <div key={m.id} className="chat-message-item w-full max-w-xl self-start">
                 <ErrorState
-                  title="Agent Execution Interrupted"
-                  message={m.content || 'An error occurred during agent execution.'}
-                  diagnostics={m.tools?.map((t: ToolActivity) => `${t.tool}: ${t.status} ${t.error || ''}`).join('\n')}
-                  onRetry={() => {
-                    const lastUserMsg = [...messages].reverse().find((msg) => msg.sender === 'user');
-                    if (lastUserMsg) {
-                      handleSend(lastUserMsg.content, executionMode);
-                    }
-                  }}
+                  title={err.title}
+                  message={err.message}
+                  remedy={err.remedy}
+                  footnote="Your main branch was not changed. Agent work stays on its own branch."
+                  diagnostics={rawDetails || undefined}
+                  actionLabel={needsKey ? 'OPEN SETTINGS' : 'RETRY'}
+                  onRetry={
+                    needsKey
+                      ? () => window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'settings' } }))
+                      : canRetry
+                      ? () => {
+                          const lastUserMsg = [...messages].reverse().find((msg) => msg.sender === 'user');
+                          if (lastUserMsg) handleSend(lastUserMsg.content, executionMode);
+                        }
+                      : undefined
+                  }
+                  secondaryLabel={canSwitchModel ? 'SWITCH MODEL' : undefined}
+                  onSecondary={canSwitchModel ? () => setIsModelPickerOpen(true) : undefined}
                   onDismiss={() => {
                     setMessages((prev) => prev.filter((msg) => msg.id !== m.id));
                   }}
@@ -1549,7 +1587,10 @@ export function ChatView() {
       </div>
 
       {/* Message Input Box - Together.ai Obsidian Dock */}
-      <div className="p-3 sm:p-4 bg-[#070724] border-t border-white/10">
+      <div className="p-3 sm:p-4 bg-[#070724] border-t border-white/10 space-y-2">
+        {isFreeModelId(activeSession.model || '', undefined) && (
+          <FreeModelNotice className="!py-2" />
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1557,16 +1598,21 @@ export function ChatView() {
           }}
           className="flex items-center gap-2"
         >
+          <label htmlFor="agent-prompt" className="sr-only">
+            {executionMode === 'plan' ? 'Describe what to plan' : 'Enter build instructions'}
+          </label>
           <input
+            id="agent-prompt"
             type="text"
+            autoComplete="off"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               executionMode === 'plan'
-                ? 'DESCRIBE WHAT TO PLAN...'
-                : 'ENTER BUILD INSTRUCTIONS TO EXECUTE...'
+                ? 'Describe what to plan…'
+                : 'Describe what to build…'
             }
-            className="flex-1 px-4 py-3 rounded bg-[#010120] border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#ef2cc1] transition font-mono tracking-wide"
+            className="flex-1 min-h-[44px] px-4 py-3 rounded bg-[#010120] border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition font-mono"
           />
           {isProcessing ? (
             <button

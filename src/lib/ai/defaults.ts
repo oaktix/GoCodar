@@ -10,11 +10,11 @@ export function isOpenAICompatible(provider: string): boolean {
   return provider === 'openrouter' || provider === 'openai' || provider === 'gemini';
 }
 
-export const DEFAULT_CLIENT_OPENROUTER_MODEL =
-  process.env.NEXT_PUBLIC_OPENROUTER_MODEL || DEFAULT_FALLBACK_MODEL;
+// Model defaults are constants: there is no platform AI key, so no platform model env var is needed.
+// Users always pick their own model from their provider's list.
+export const DEFAULT_CLIENT_OPENROUTER_MODEL = DEFAULT_FALLBACK_MODEL;
 
-export const DEFAULT_SERVER_OPENROUTER_MODEL =
-  process.env.OPENROUTER_MODEL || process.env.NEXT_PUBLIC_OPENROUTER_MODEL || DEFAULT_FALLBACK_MODEL;
+export const DEFAULT_SERVER_OPENROUTER_MODEL = DEFAULT_FALLBACK_MODEL;
 
 export const RETIRED_MODEL_SLUGS: string[] = [
   'openai/gpt-3.5-turbo-0301',
@@ -27,8 +27,7 @@ export function isRetiredModelSlug(slug: string): boolean {
 }
 
 export function resolveModel(provider: string, model?: string): string {
-  const envServer =
-    process.env.OPENROUTER_MODEL || process.env.NEXT_PUBLIC_OPENROUTER_MODEL || DEFAULT_SERVER_OPENROUTER_MODEL;
+  const envServer = DEFAULT_SERVER_OPENROUTER_MODEL;
   const m = (model || '').trim();
 
   if (provider === 'openrouter') {
@@ -52,13 +51,13 @@ export function resolveModel(provider: string, model?: string): string {
   if (provider === 'anthropic') {
     const cleaned = m.replace(/^anthropic\//, '');
     if (!m || isRetiredModelSlug(m) || cleaned === 'claude-3-5-sonnet' || cleaned === 'claude-3.5-sonnet') {
-      return 'claude-3-5-sonnet-20241022';
+      return 'claude-sonnet-5-6';
     }
     return cleaned;
   }
   if (provider === 'gemini') {
     const cleaned = m.replace(/^google\//, '');
-    if (!m || isRetiredModelSlug(m)) return 'gemini-1.5-pro-latest';
+    if (!m || isRetiredModelSlug(m)) return 'gemini-2.5-flash';
     return cleaned;
   }
   return m;

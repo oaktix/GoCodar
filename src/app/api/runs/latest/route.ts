@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
+import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { data, error } = await platformSupabaseAdmin
+    const { data, error } = await getPlatformAdminClient()
       .from('agent_run_logs')
       .select('id, mode, status, repo, base_branch, agent_branch, request_text, completion_summary, files_written, verification_status, created_at')
       .eq('repo', repo)

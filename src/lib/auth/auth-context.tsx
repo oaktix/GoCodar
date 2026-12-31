@@ -19,7 +19,7 @@ export interface UserProfile {
   aiModel?: string;
   supabaseConnected: boolean;
   supabaseUrl?: string;
-  supabaseAnonKey?: string;
+  supabasePublishableKey?: string;
   theme?: string;
   planId: 'free' | 'builder' | 'pro' | 'team';
   isOnboarded: boolean;
@@ -29,6 +29,8 @@ interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isOnboarded: boolean;
+  /** true until the saved session has been read from storage. Gate UI on this to avoid flashing sign-in. */
+  isHydrating: boolean;
   isAuthModalOpen: boolean;
   openAuthModal: () => void;
   closeAuthModal: () => void;
@@ -38,7 +40,7 @@ interface AuthContextType {
   connectGitHub: (username: string) => void;
   selectRepo: (repo: string, branch?: string) => void;
   connectAiKey: (provider: string, apiKey: string, model?: string) => void;
-  connectSupabase: (url: string, anonKey: string) => void;
+  connectSupabase: (url: string, publishableKey: string) => void;
   updateTheme: (theme: string) => void;
   updatePlan: (planId: 'free' | 'builder' | 'pro' | 'team') => void;
   completeOnboarding: () => void;
@@ -52,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // ZERO dummy user by default — user starts as null!
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isHydrating, setIsHydrating] = useState(true);
 
   // Load session from localStorage or parse OAuth callback payload on client side
   useEffect(() => {
@@ -74,11 +77,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const savedUser = localStorage.getItem('gocodar_session');
         if (savedUser) {
-          setUser(JSON.parse(savedUser));
+          try {
+            setUser(JSON.parse(savedUser));
+          } catch {
+            // Corrupt session: clear it so the user can sign in again instead of looping on a broken state.
+            localStorage.removeItem('gocodar_session');
+          }
         }
       }
     } catch {
-      // Ignore storage errors
+      // Ignore storage errors (e.g. storage disabled)
+    } finally {
+      setIsHydrating(false);
     }
   }, []);
 
@@ -122,14 +132,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ...user,
       aiKeyConnected: true,
       aiProvider: provider,
-      aiModel: model || (provider === 'anthropic' ? 'claude-3-5-sonnet-20241022' : provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-1.5-pro-latest' : DEFAULT_CLIENT_OPENROUTER_MODEL),
+      aiModel: model || (provider === 'anthropic' ? 'claude-sonnet-5-6' : provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-2.5-flash' : DEFAULT_CLIENT_OPENROUTER_MODEL),
     };
     saveUserSession(updated);
   };
 
-  const connectSupabase = (url: string, anonKey: string) => {
+  const connectSupabase = (url: string, publishableKey: string) => {
     if (!user) return;
-    const updated = { ...user, supabaseConnected: true, supabaseUrl: url, supabaseAnonKey: anonKey };
+    const updated = { ...user, supabaseConnected: true, supabaseUrl: url, supabasePublishableKey: publishableKey };
     saveUserSession(updated);
   };
 
@@ -174,6 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         isAuthenticated: Boolean(user),
         isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected && user?.selectedRepo && user?.aiKeyConnected),
+        isHydrating,
         isAuthModalOpen,
         openAuthModal,
         closeAuthModal,

@@ -7,10 +7,11 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
   const lenisRef = useRef<Lenis | null>(null);
 
   useEffect(() => {
-    // Only initialize smooth scroll on non-touch desktop or standard window
-    // Avoid hijacking nested code editor, terminal, or chat scrollables
-    const isReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (isReducedMotion) return;
+    // Smooth scrolling is for fine-pointer (mouse/trackpad) desktops only. Touch devices keep native
+    // scrolling, which is smoother there and avoids a per-frame loop on phones. Reduced motion opts out.
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const finePointer = window.matchMedia('(pointer: fine)').matches;
+    if (reduceMotion || !finePointer) return;
 
     const lenis = new Lenis({
       duration: 1.0,

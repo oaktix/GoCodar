@@ -3,7 +3,7 @@ import path from 'path';
 import { NextRequest } from 'next/server';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 import { runCommand } from '@/lib/sandbox/runner';
-import { platformSupabaseAdmin } from '@/lib/supabase/platform-client';
+import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
 import { recordRunInMemory } from '@/app/api/runs/status/route';
@@ -335,7 +335,7 @@ async function createRunLog(init: AgentRunLogInit): Promise<string | null> {
   recordRunInMemory(fallbackId, { ...init, status: 'running', id: fallbackId, created_at: new Date().toISOString() });
   try {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL) return fallbackId;
-    const { data, error } = await platformSupabaseAdmin
+    const { data, error } = await getPlatformAdminClient()
       .from(RUN_LOG_TABLE)
       .insert({ ...init, status: 'running' })
       .select('id')
@@ -354,7 +354,7 @@ async function updateRunLog(id: string | null, patch: AgentRunLogPatch): Promise
   if (!id) return;
   recordRunInMemory(id, patch);
   try {
-    const { error } = await platformSupabaseAdmin.from(RUN_LOG_TABLE).update(patch).eq('id', id);
+    const { error } = await getPlatformAdminClient().from(RUN_LOG_TABLE).update(patch).eq('id', id);
     if (error) throw error;
   } catch (err) {
     console.warn('[RunLog] update failed:', err);
@@ -600,11 +600,16 @@ export async function POST(req: NextRequest) {
   } = body;
 
   const effectiveGithubToken = githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-  const effectiveApiKey = apiKey || process.env.OPENROUTER_API_KEY || process.env.NEXT_PUBLIC_OPENROUTER_API_KEY;
+  // BYOK only: the agent always runs on the caller's own key. No platform key fallback.
+  const effectiveApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
 
   if (!effectiveApiKey) {
     return new Response(
-      `data: ${JSON.stringify({ type: 'error', error: 'AI API Key missing. Set OPENROUTER_API_KEY in .env.local / Vercel or re-enter key in Settings.' })}\n\n`,
+      `data: ${JSON.stringify({
+        type: 'error',
+        code: 'NOT_CONNECTED',
+        error: 'No AI key is connected. Add your provider key in Settings to run the agent.',
+      })}\n\n`,
       { status: 401, headers: { 'Content-Type': 'text/event-stream' } }
     );
   }

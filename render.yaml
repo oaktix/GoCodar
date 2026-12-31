@@ -1,0 +1,22 @@
+﻿# Render Blueprint for the GoCodar worker (apps/worker).
+# Vercel deploys the Next.js app from the repo root; Render deploys only this service.
+services:
+  - type: web
+    name: gocodar-worker
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: apps/worker
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: GOCODAR_WORKER_SECRET
+        generateValue: true
