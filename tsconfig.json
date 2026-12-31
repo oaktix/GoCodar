@@ -34,8 +34,6 @@
     "node_modules",
     "skills",
     "Agent Building Skills",
-    "apps",
-    "scratch",
-    "test-system-verification.ts"
+    "apps"
   ]
 }

@@ -7,8 +7,10 @@ import path from 'path';
 const ALLOWED_BASE = process.env.WORKSPACES_BASE_PATH || '/var/workspaces';
 
 function guardPath(p: string): string | null {
+  // Separator-aware: '/ws-evil' must not pass as inside '/ws'.
+  const base = path.resolve(/*turbopackIgnore: true*/ ALLOWED_BASE);
   const resolved = path.resolve(p);
-  if (!resolved.startsWith(path.resolve(/*turbopackIgnore: true*/ ALLOWED_BASE))) return null;
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) return null;
   return resolved;
 }
 

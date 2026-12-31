@@ -84,7 +84,8 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// GET /api/deploy?provider=...&token=...&projectId=...&deploymentId=...
+// GET /api/deploy?provider=...&projectId=...&deploymentId=...  Header: x-provider-token: <token>
+// The provider token is a header, never a query parameter (query strings end up in logs).
 // Poll status of an ongoing deployment
 export async function GET(req: NextRequest) {
   const auth = await requireUser(req);
@@ -92,7 +93,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const provider = searchParams.get('provider') as DeploymentProvider;
-  const token = searchParams.get('token');
+  const token = req.headers.get('x-provider-token');
   const projectId = searchParams.get('projectId');
   const teamId = searchParams.get('teamId') || undefined;
   const deploymentId = searchParams.get('deploymentId');

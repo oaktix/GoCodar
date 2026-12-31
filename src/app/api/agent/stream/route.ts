@@ -11,6 +11,12 @@ import { recordRunInMemory } from '@/app/api/runs/status/route';
 import { buildRemoteMemoryContext } from '@/lib/memory/reader';
 import { compileSpecialistPrompt } from '@/lib/skills/registry';
 import { notifyUser } from '@/lib/notifications/server';
+import { safeLocalPath, resolveInside, localWorkspaceRoot } from '@/lib/security/paths';
+
+/** Returns a confined local path, or null when the model asked for a path outside the workspace. */
+function safeLocalPathOrNull(relative: string): string | null {
+  return resolveInside(localWorkspaceRoot(), relative);
+}
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -129,8 +135,8 @@ async function ghHeaders(token?: string): Promise<Record<string, string>> {
 async function readFile(repo: string, filePath: string, branch: string, token?: string): Promise<string> {
   const cleanPath = filePath.replace(/^\//, '');
   if (!repo || !token) {
-    const local = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanPath);
-    if (fs.existsSync(local)) {
+    const local = safeLocalPathOrNull(cleanPath);
+    if (local && fs.existsSync(local)) {
       return fs.readFileSync(local, 'utf8');
     }
   }
@@ -150,8 +156,8 @@ async function readFile(repo: string, filePath: string, branch: string, token?: 
       return new TextDecoder('utf-8').decode(bytes);
     } catch {}
   }
-  const local = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanPath);
-  if (fs.existsSync(local)) {
+  const local = safeLocalPathOrNull(cleanPath);
+  if (local && fs.existsSync(local)) {
     return fs.readFileSync(local, 'utf8');
   }
   throw new Error(`File not found: ${filePath}`);
@@ -160,8 +166,8 @@ async function readFile(repo: string, filePath: string, branch: string, token?: 
 async function listFiles(repo: string, directory: string, branch: string, token?: string): Promise<string[]> {
   const cleanDir = directory.replace(/^\//, '').replace(/\/$/, '');
   if (!repo || !token) {
-    const localDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanDir);
-    if (fs.existsSync(localDir)) {
+    const localDir = safeLocalPathOrNull(cleanDir);
+    if (localDir && fs.existsSync(localDir)) {
       const entries = fs.readdirSync(localDir, { withFileTypes: true });
       return entries.map((f) => `${f.isDirectory() ? '[dir] ' : ''}${f.name}`);
     }
@@ -180,8 +186,8 @@ async function listFiles(repo: string, directory: string, branch: string, token?
       }
     } catch {}
   }
-  const localDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanDir);
-  if (fs.existsSync(localDir)) {
+  const localDir = safeLocalPathOrNull(cleanDir);
+  if (localDir && fs.existsSync(localDir)) {
     const entries = fs.readdirSync(localDir, { withFileTypes: true });
     return entries.map((f) => `${f.isDirectory() ? '[dir] ' : ''}${f.name}`);
   }
@@ -392,7 +398,8 @@ async function executeTool(
       opts.stage(cleanPath, args.content);
       if (!repo || !token) {
         try {
-          const localPath = path.resolve(/*turbopackIgnore: true*/ process.cwd(), cleanPath);
+          const localPath = safeLocalPathOrNull(cleanPath);
+          if (!localPath) throw new Error('Path is outside the workspace.');
           fs.mkdirSync(path.dirname(localPath), { recursive: true });
           fs.writeFileSync(localPath, args.content, 'utf8');
           return `Successfully wrote ${cleanPath} to local workspace.`;
@@ -714,7 +721,7 @@ export async function POST(req: NextRequest) {
               }
               return res;
             };
-            repoTree = listAll(process.cwd()).slice(0, 120).join('\n');
+            repoTree = listAll(localWorkspaceRoot()).slice(0, 120).join('\n');
           } catch {}
         }
 
@@ -874,7 +881,8 @@ ${executionMode === 'plan'
           if (!repo || !effectiveGithubToken) {
             for (const f of files) {
               try {
-                const full = path.resolve(/*turbopackIgnore: true*/ process.cwd(), f.path);
+                const full = safeLocalPathOrNull(f.path);
+                if (!full) continue;
                 fs.mkdirSync(path.dirname(full), { recursive: true });
                 fs.writeFileSync(full, f.content, 'utf8');
               } catch (e) {
