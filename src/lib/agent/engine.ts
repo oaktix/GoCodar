@@ -3,7 +3,7 @@ import { requireUser } from '@/lib/auth/server';
 import path from 'path';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 import { runCommand } from '@/lib/sandbox/runner';
-import { openAiCompatParams, anthropicParams } from '@/lib/ai/request-params';
+import { openAiCompatParams, anthropicParams, fetchModel } from '@/lib/ai/request-params';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
@@ -950,7 +950,7 @@ ${executionMode === 'plan'
               reqBody.tools = activeAgentTools;
               reqBody.tool_choice = 'auto';
             }
-            return fetch(
+            return fetchModel(
               OPENAI_COMPATIBLE_ENDPOINTS[provider] || OPENAI_COMPATIBLE_ENDPOINTS.openrouter,
               {
                 method: 'POST',
@@ -979,7 +979,7 @@ ${executionMode === 'plan'
               input_schema: t.function.parameters,
             }));
           }
-          return fetch('https://api.anthropic.com/v1/messages', {
+          return fetchModel('https://api.anthropic.com/v1/messages', {
             method: 'POST',
             headers: {
               'x-api-key': effectiveApiKey,

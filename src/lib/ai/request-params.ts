@@ -51,3 +51,39 @@ export function anthropicParams(model: string): Record<string, number> {
   if (acceptsTemperature('anthropic', model)) out.temperature = 0.1;
   return out;
 }
+
+/**
+ * Send a model request. If the provider rejects a parameter for this model, drop or swap that
+ * parameter and retry once. This covers model IDs the rules above do not know yet, so a run keeps
+ * going when a provider changes its limits. Only parameter errors are retried.
+ */
+export async function fetchModel(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, init);
+  if (res.status !== 400 || typeof init.body !== 'string') return res;
+
+  const errText = (await res.clone().text().catch(() => '')).toLowerCase();
+  const body = JSON.parse(init.body) as Record<string, unknown>;
+  let changed = false;
+
+  if (
+    body.temperature !== undefined &&
+    /temperature/.test(errText) &&
+    /deprecat|not supported|unsupported|not allowed/.test(errText)
+  ) {
+    delete body.temperature;
+    changed = true;
+  }
+  if (/max_tokens|max_completion_tokens/.test(errText) && /not supported|unsupported|use /.test(errText)) {
+    if (body.max_tokens !== undefined) {
+      body.max_completion_tokens = body.max_tokens;
+      delete body.max_tokens;
+      changed = true;
+    } else if (body.max_completion_tokens !== undefined) {
+      body.max_tokens = body.max_completion_tokens;
+      delete body.max_completion_tokens;
+      changed = true;
+    }
+  }
+  if (!changed) return res;
+  return fetch(url, { ...init, body: JSON.stringify(body) });
+}

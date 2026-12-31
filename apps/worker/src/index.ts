@@ -114,6 +114,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, {
       status: 'ok',
       service: 'gocodar-worker',
+      // Render sets this to the deployed commit, so you can confirm the newest build is running.
+      commit: (process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7),
       uptime_s: Math.round((Date.now() - STARTED_AT) / 1000),
     });
   }

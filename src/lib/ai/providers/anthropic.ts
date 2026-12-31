@@ -1,5 +1,6 @@
 import { ANTHROPIC_MODELS } from '../models';
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
+import { anthropicParams } from '../request-params';
 
 export class AnthropicAdapter implements AIProviderAdapter {
   async validateCredential(apiKey: string): Promise<boolean> {
@@ -81,7 +82,8 @@ export class AnthropicAdapter implements AIProviderAdapter {
         max_tokens: request.maxTokens ?? 4096,
         system: systemMsg,
         messages: userMsgs,
-        temperature: request.temperature,
+        // Only the temperature rule comes from the helper; the caller's max_tokens is kept.
+        ...(anthropicParams(request.model).temperature !== undefined ? { temperature: request.temperature ?? 0.1 } : {}),
       }),
     });
 
