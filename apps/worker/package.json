@@ -1,17 +1,22 @@
 ﻿{
   "name": "gocodar-worker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "GoCodar background worker (Render web service). Keeps the service warm and runs queued jobs.",
+  "description": "GoCodar worker (Render web service): runs queued agent jobs and serves keep-alive checks.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --tsconfig=../../tsconfig.json --outfile=dist/index.mjs --log-level=warning",
+    "start": "node dist/index.mjs",
+    "dev": "npm run build && npm start"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.112.3"
+    "@supabase/supabase-js": "^2.112.3",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   }
 }

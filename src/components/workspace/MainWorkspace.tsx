@@ -1,10 +1,9 @@
-'use client';
+﻿'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { Header } from '@/components/layout/Header';
-import { BottomNav, TabType, NavTab } from '@/components/layout/BottomNav';
-import { MobileMoreSheet } from '@/components/layout/MobileMoreSheet';
+import { BottomNav, Section } from '@/components/layout/BottomNav';
 import { ChatView } from '@/components/agent/ChatView';
 import { ChangesReviewPanel } from '@/components/agent/ChangesReviewPanel';
 import { MemoryViewer } from '@/components/memory/MemoryViewer';
@@ -12,6 +11,9 @@ import { GitHubConnectPanel } from '@/components/github/GitHubConnectPanel';
 import { AiProviderSettingsPanel } from '@/components/settings/AiProviderSettingsPanel';
 import { PushNotificationSettingsPanel } from '@/components/settings/PushNotificationSettingsPanel';
 import { SupabaseCredentialsPanel } from '@/components/workspace/SupabaseCredentialsPanel';
+import { HomeScreen } from '@/components/screens/HomeScreen';
+import { ProjectsScreen } from '@/components/screens/ProjectsScreen';
+import { ActivityScreen } from '@/components/screens/ActivityScreen';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useMediaQuery, DESKTOP_QUERY } from '@/lib/hooks/use-media-query';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -34,7 +36,17 @@ const DeploymentCenterPanel = dynamic(
   { loading: () => <ListRowSkeleton rows={3} /> }
 );
 
+/** Tabs inside one project. */
+export type ProjectTab = 'chat' | 'files' | 'git' | 'deploy' | 'more';
 type DesktopPane = 'changes' | 'code' | 'memory' | 'deploy' | 'settings';
+
+const PROJECT_TABS: Array<{ id: ProjectTab; label: string }> = [
+  { id: 'chat', label: 'Agent' },
+  { id: 'files', label: 'Code' },
+  { id: 'git', label: 'Changes' },
+  { id: 'deploy', label: 'Deploy' },
+  { id: 'more', label: 'More' },
+];
 
 const DESKTOP_PANES: Array<{ id: DesktopPane; label: string }> = [
   { id: 'changes', label: 'Changes' },
@@ -44,45 +56,45 @@ const DESKTOP_PANES: Array<{ id: DesktopPane; label: string }> = [
   { id: 'settings', label: 'Settings' },
 ];
 
-export function MainWorkspace() {
-  const { user, isAuthenticated, isOnboarded, openAuthModal, isHydrating } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>('chat');
-  const [desktopPane, setDesktopPane] = useState<DesktopPane>('changes');
-  const [moreOpen, setMoreOpen] = useState(false);
-  // One layout only: desktop and mobile never mount together, so ChatView runs once.
-  const isDesktop = useMediaQuery(DESKTOP_QUERY);
-  const closeMore = useCallback(() => setMoreOpen(false), []);
+const RAIL: Array<{ id: Section; label: string }> = [
+  { id: 'home', label: 'Home' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'project', label: 'Workspace' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'settings', label: 'Settings' },
+];
 
-  const handleNav = useCallback((tab: NavTab) => {
-    if (tab === 'more') {
-      setMoreOpen(true);
-      return;
-    }
-    setActiveTab(tab);
+export function MainWorkspace() {
+  const { user, isAuthenticated, isOnboarded, openAuthModal, isHydrating, logout } = useAuth();
+  const [section, setSection] = useState<Section>('home');
+  const [projectTab, setProjectTab] = useState<ProjectTab>('chat');
+  const [desktopPane, setDesktopPane] = useState<DesktopPane>('changes');
+  // One layout per device: desktop and mobile never mount together.
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+
+  const goSection = useCallback((s: Exclude<Section, 'project'>) => setSection(s), []);
+  const openProject = useCallback((tab: ProjectTab = 'chat') => {
+    setProjectTab(tab);
+    setSection('project');
   }, []);
 
-  // Support 1-tap tab switching events from subcomponents
+  // Chat and other panels request a tab by name. Map it onto the current structure.
   useEffect(() => {
     const handleSwitchTab = (e: Event) => {
-      const customEvent = e as CustomEvent<{ tab: TabType }>;
-      const tab = customEvent.detail?.tab;
+      const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
       if (!tab) return;
-      setActiveTab(tab);
-      // Desktop shows panes in the right column; map the requested tab onto one of them.
-      const paneFor: Partial<Record<TabType, DesktopPane>> = {
-        files: 'code',
-        memory: 'memory',
-        git: 'changes',
-        deploy: 'deploy',
-        settings: 'settings',
-      };
-      const pane = paneFor[tab];
-      if (pane) setDesktopPane(pane);
+      if (tab === 'settings') {
+        setSection('settings');
+        return;
+      }
+      const projectFor: Record<string, ProjectTab> = { chat: 'chat', files: 'files', git: 'git', deploy: 'deploy', memory: 'more' };
+      const paneFor: Record<string, DesktopPane> = { files: 'code', memory: 'memory', git: 'changes', deploy: 'deploy' };
+      if (projectFor[tab]) openProject(projectFor[tab]);
+      if (paneFor[tab]) setDesktopPane(paneFor[tab]);
     };
     window.addEventListener('switch-tab', handleSwitchTab);
     return () => window.removeEventListener('switch-tab', handleSwitchTab);
-  }, []);
-
+  }, [openProject]);
   // 0. Hydration: wait for the saved session so signed-in users never see the sign-in gate flash
   if (isHydrating) {
     return <WorkspaceSkeleton />;
@@ -165,85 +177,170 @@ export function MainWorkspace() {
     );
   }
 
-  // 3. Full Workspace Render
-  return (
-    <div className="flex flex-col h-[100dvh] overflow-hidden bg-[#010120] text-white font-sans">
-      <Header currentWorkspace="default-workspace" />
 
-      {/* Main Workspace Body: exactly one layout is mounted */}
-      <main className="flex-1 min-h-0 overflow-hidden relative flex">
-        {isDesktop ? (
-          <div className="w-full h-full flex divide-x divide-white/10 bg-[#010120]">
-            <div className="w-1/2 h-full min-w-0">
-              <ErrorBoundary label="Chat"><ChatView /></ErrorBoundary>
-            </div>
-            <div className="w-1/2 h-full min-w-0 flex flex-col bg-[#070724]/40">
-              <div role="tablist" aria-label="Workspace panels" className="flex gap-1 p-2 border-b border-white/10 overflow-x-auto font-mono text-[11px] uppercase tracking-wider">
-                {DESKTOP_PANES.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={desktopPane === p.id}
-                    onClick={() => setDesktopPane(p.id)}
-                    className={`min-h-[36px] px-3 rounded-lg whitespace-nowrap transition ${
-                      desktopPane === p.id ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/60 hover:text-white hover:bg-white/5'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <div data-lenis-prevent className="flex-1 min-h-0 overflow-y-auto">
-                {desktopPane === 'changes' && <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>}
-                {desktopPane === 'code' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
-                {desktopPane === 'memory' && <ErrorBoundary label="Memory"><MemoryViewer /></ErrorBoundary>}
-                {desktopPane === 'deploy' && <ErrorBoundary label="Deploy"><DeploymentCenterPanel /></ErrorBoundary>}
-                {desktopPane === 'settings' && (
-                  <div className="p-4 space-y-6">
-                    <ErrorBoundary label="AI provider"><AiProviderSettingsPanel /></ErrorBoundary>
-                    <ErrorBoundary label="Notifications"><PushNotificationSettingsPanel /></ErrorBoundary>
-                    <ErrorBoundary label="GitHub"><GitHubConnectPanel /></ErrorBoundary>
-                    <ErrorBoundary label="Supabase"><SupabaseCredentialsPanel /></ErrorBoundary>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div
-            data-lenis-prevent
-            className="w-full h-full overflow-y-auto overscroll-contain bg-[#010120] pb-[calc(env(safe-area-inset-bottom,0px)+56px+12px)]"
+  // 3. Full workspace
+  const repo = user?.selectedRepo;
+
+  const settingsContent = (
+    <div className="p-4 space-y-6">
+      <ErrorBoundary label="AI provider"><AiProviderSettingsPanel /></ErrorBoundary>
+      <ErrorBoundary label="Notifications"><PushNotificationSettingsPanel /></ErrorBoundary>
+      <ErrorBoundary label="GitHub"><GitHubConnectPanel /></ErrorBoundary>
+      <ErrorBoundary label="Supabase"><SupabaseCredentialsPanel /></ErrorBoundary>
+      <section aria-labelledby="account-title" className="rounded-2xl border border-white/10 bg-[#070724] p-4 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p id="account-title" className="text-sm font-semibold">Account</p>
+          <p className="text-[12px] text-white/55 truncate">{user?.email || user?.githubUsername}</p>
+        </div>
+        <button type="button" onClick={logout} className="min-h-[44px] px-4 rounded-xl border border-rose-500/30 text-rose-300 text-sm">
+          Sign out
+        </button>
+      </section>
+    </div>
+  );
+
+  const projectDesktop = (
+    <div className="w-full h-full flex divide-x divide-white/10 bg-[#010120]">
+      <div className="w-1/2 h-full min-w-0">
+        <ErrorBoundary label="Chat"><ChatView /></ErrorBoundary>
+      </div>
+      <div className="w-1/2 h-full min-w-0 flex flex-col bg-[#070724]/40">
+        <div role="tablist" aria-label="Project panels" className="flex gap-1 p-2 border-b border-white/10 overflow-x-auto font-mono text-[11px] uppercase tracking-wider">
+          {DESKTOP_PANES.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="tab"
+              aria-selected={desktopPane === p.id}
+              onClick={() => setDesktopPane(p.id)}
+              className={`min-h-[36px] px-3 rounded-lg whitespace-nowrap transition ${
+                desktopPane === p.id ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/60 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div data-lenis-prevent className="flex-1 min-h-0 overflow-y-auto">
+          {desktopPane === 'changes' && <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>}
+          {desktopPane === 'code' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
+          {desktopPane === 'memory' && <ErrorBoundary label="Memory"><MemoryViewer /></ErrorBoundary>}
+          {desktopPane === 'deploy' && <ErrorBoundary label="Deploy"><DeploymentCenterPanel /></ErrorBoundary>}
+          {desktopPane === 'settings' && settingsContent}
+        </div>
+      </div>
+    </div>
+  );
+
+  const projectMobile = (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-b border-white/10">
+        <button type="button" onClick={() => goSection('projects')} className="min-h-[44px] px-2 text-sm text-[#c8f6f9]">
+          ‹ Projects
+        </button>
+        <p className="min-w-0 truncate text-[12px] font-mono text-white/70">{repo || 'No project'}</p>
+      </div>
+      <div role="tablist" aria-label="Project" className="shrink-0 grid grid-cols-5 gap-1 p-1.5 border-b border-white/10">
+        {PROJECT_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={projectTab === t.id}
+            onClick={() => setProjectTab(t.id)}
+            className={`min-h-[44px] rounded-lg text-[12px] font-semibold transition ${
+              projectTab === t.id ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/60 active:bg-white/5'
+            }`}
           >
-            {activeTab === 'chat' && <ErrorBoundary label="Chat"><ChatView /></ErrorBoundary>}
-            {activeTab === 'files' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
-            {activeTab === 'memory' && <ErrorBoundary label="Memory"><MemoryViewer /></ErrorBoundary>}
-            {activeTab === 'git' && (
-              <div className="divide-y divide-white/10">
-                <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>
-                <ErrorBoundary label="Git"><GitDeployPanel /></ErrorBoundary>
-              </div>
-            )}
-            {activeTab === 'deploy' && <ErrorBoundary label="Deploy"><DeploymentCenterPanel /></ErrorBoundary>}
-            {activeTab === 'settings' && (
-              <div className="p-4 space-y-6">
-                <ErrorBoundary label="AI provider"><AiProviderSettingsPanel /></ErrorBoundary>
-                <ErrorBoundary label="Notifications"><PushNotificationSettingsPanel /></ErrorBoundary>
-                <ErrorBoundary label="GitHub"><GitHubConnectPanel /></ErrorBoundary>
-                <ErrorBoundary label="Supabase"><SupabaseCredentialsPanel /></ErrorBoundary>
-              </div>
-            )}
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div
+        data-lenis-prevent
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom,0px)+64px)]"
+      >
+        {projectTab === 'chat' && <ErrorBoundary label="Chat"><ChatView /></ErrorBoundary>}
+        {projectTab === 'files' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
+        {projectTab === 'git' && (
+          <div className="divide-y divide-white/10">
+            <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>
+            <ErrorBoundary label="Git"><GitDeployPanel /></ErrorBoundary>
           </div>
         )}
-      </main>
+        {projectTab === 'deploy' && <ErrorBoundary label="Deploy"><DeploymentCenterPanel /></ErrorBoundary>}
+        {projectTab === 'more' && (
+          <div className="p-4 space-y-6">
+            <ErrorBoundary label="Memory"><MemoryViewer /></ErrorBoundary>
+            <ErrorBoundary label="Supabase"><SupabaseCredentialsPanel /></ErrorBoundary>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
-      {!isDesktop && (
-        <>
-          <BottomNav activeTab={activeTab} onTabChange={handleNav} />
-          <MobileMoreSheet open={moreOpen} onClose={closeMore} onNavigate={setActiveTab} />
-        </>
-      )}
-      
+  let sectionContent: React.ReactNode;
+  if (section === 'home') {
+    sectionContent = (
+      <HomeScreen
+        onOpenAgent={() => openProject('chat')}
+        onChooseProject={() => goSection('projects')}
+        onOpenSettings={() => goSection('settings')}
+        onOpenActivity={() => goSection('activity')}
+      />
+    );
+  } else if (section === 'projects') {
+    sectionContent = <ProjectsScreen onOpen={() => openProject('chat')} />;
+  } else if (section === 'activity') {
+    sectionContent = <ActivityScreen onOpenAgent={() => openProject('chat')} />;
+  } else if (section === 'settings') {
+    sectionContent = settingsContent;
+  } else {
+    sectionContent = isDesktop ? projectDesktop : projectMobile;
+  }
+
+  return (
+    <div className="flex flex-col h-[100dvh] overflow-hidden bg-[#010120] text-white font-sans">
+      <Header currentWorkspace={repo || 'default-workspace'} />
+
+      <div className="flex-1 min-h-0 flex">
+        {isDesktop && (
+          <nav aria-label="Sections" className="w-52 shrink-0 border-r border-white/10 bg-[#070724]/60 p-3 flex flex-col gap-1">
+            {RAIL.map((item) => {
+              const active = section === item.id || (section === 'project' && item.id === 'project');
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => (item.id === 'project' ? openProject(projectTab) : goSection(item.id as Exclude<Section, 'project'>))}
+                  className={`min-h-[44px] rounded-xl px-3 text-left text-sm transition ${
+                    active ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/70 hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        <main className="flex-1 min-w-0 min-h-0 relative flex flex-col">
+          {section === 'project' ? (
+            <div className="flex-1 min-h-0">{sectionContent}</div>
+          ) : (
+            <div
+              data-lenis-prevent
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom,0px)+76px)] md:pb-8"
+            >
+              {sectionContent}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {!isDesktop && <BottomNav section={section} onChange={goSection} />}
+
       {/* Auth Modal, Staggered Prompts & Push Notifications */}
       <AuthModal />
       <PromptsManager />

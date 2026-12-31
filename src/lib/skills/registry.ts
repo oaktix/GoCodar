@@ -57,10 +57,17 @@ export function loadBedrockSkills(): Record<string, SkillDefinition> {
   if (bedrockSkillsCache && Object.keys(bedrockSkillsCache).length > 0) return bedrockSkillsCache;
 
   const skills: Record<string, SkillDefinition> = { ...STATIC_BEDROCK_SKILLS };
-  const bedrockPath = path.join(process.cwd(), 'src', 'lib', 'skills', 'bedrock');
+  // Works from the Next.js app root (Vercel) and from apps/worker (Render). Falls back to built-in skills.
+  const bedrockPath = [
+    process.env.SKILLS_DIR,
+    path.join(process.cwd(), 'src', 'lib', 'skills', 'bedrock'),
+    path.join(process.cwd(), '..', '..', 'src', 'lib', 'skills', 'bedrock'),
+  ]
+    .filter((p): p is string => Boolean(p))
+    .find((p) => fs.existsSync(p));
 
   try {
-    if (fs.existsSync(bedrockPath)) {
+    if (bedrockPath) {
       const files = fs.readdirSync(bedrockPath).filter(f => f.endsWith('.md') && f !== 'README.md');
 
       for (const file of files) {

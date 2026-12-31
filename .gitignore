@@ -44,3 +44,5 @@ next-env.d.ts
 # local-only
 /scratch/
 /Agent Building Skills/
+
+apps/worker/dist/

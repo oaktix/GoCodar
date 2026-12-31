@@ -85,3 +85,54 @@ export async function validateProviderKey(provider: string, apiKey: string): Pro
   }
   return null;
 }
+
+export type ModelCheckStatus = 'ok' | 'auth' | 'quota' | 'rate_limited' | 'unavailable' | 'unknown';
+
+export interface ModelCheck {
+  model: string;
+  status: ModelCheckStatus;
+  reason: string;
+  checkedAt?: string;
+  fresh?: boolean;
+}
+
+/** Stored check results for this key. Makes no provider calls. */
+export async function fetchModelChecks(provider: string, apiKey: string): Promise<ModelCheck[]> {
+  try {
+    const res = await fetch(`/api/ai/models/checks?provider=${encodeURIComponent(provider)}`, {
+      headers: { 'x-ai-key': apiKey, 'Cache-Control': 'no-store' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: { checks?: ModelCheck[] } };
+    return json.data?.checks ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Run one-token checks for up to 12 models. Only call this from a user action in the model picker.
+ * Returns the results, or an error message to show.
+ */
+export async function checkModels(
+  provider: string,
+  apiKey: string,
+  models: string[]
+): Promise<{ results: ModelCheck[]; error?: string }> {
+  try {
+    const res = await fetch('/api/ai/models/checks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-ai-key': apiKey },
+      body: JSON.stringify({ provider, models: models.slice(0, 12) }),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      data?: { results?: ModelCheck[] };
+      error?: { message?: string };
+    } | null;
+    if (!res.ok) return { results: [], error: json?.error?.message || `Check failed (${res.status}).` };
+    return { results: json?.data?.results ?? [] };
+  } catch {
+    return { results: [], error: 'Could not reach the server to check models.' };
+  }
+}

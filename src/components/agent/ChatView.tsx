@@ -13,6 +13,7 @@ import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 import { GradientText } from '@/components/ui/GradientText';
 import { SessionsHistoryDrawer, ChatSession } from './SessionsHistoryDrawer';
 import { ModelSwitcherModal } from './ModelSwitcherModal';
+import { startRun, streamRunEvents, cancelRun } from '@/lib/agent/run-client';
 import { classifyErrorText, describeUiError, UiErrorCode } from '@/lib/errors/ui-errors';
 import { FreeModelNotice, isFreeModelId } from '@/components/ui/FreeModelNotice';
 
@@ -521,6 +522,8 @@ export function ChatView() {
   };
 
   const handleStopProcess = () => {
+    // Stop the worker's run too (it halts at its next heartbeat), then stop watching it here.
+    if (activeRunIdRef.current) void cancelRun(activeRunIdRef.current);
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -665,12 +668,9 @@ export function ChatView() {
     try {
       const aiKey = retrieveAiKey();
 
-      const res = await fetch('/api/agent/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          messages: history,
+      const queuedRunId = await startRun(
+        {
+messages: history,
           mode: modeToUse,
           provider: activeSession.provider || user?.aiProvider || 'openrouter',
           model: activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
@@ -678,33 +678,13 @@ export function ChatView() {
           repo: user?.selectedRepo,
           branch: user?.selectedBranch || 'main',
           githubToken: user?.githubAccessToken,
-        }),
-      });
+        },
+        controller.signal
+      );
+      activeRunIdRef.current = queuedRunId;
 
-      if (!res.ok || !res.body) {
-        throw new Error(`Failed to start agent stream (${res.status})`);
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data: ')) continue;
-          const jsonStr = trimmed.slice(6);
-
+      for await (const event of streamRunEvents(queuedRunId, controller.signal)) {
           try {
-            const event = JSON.parse(jsonStr);
-
             if (event.type === 'start') {
               setActiveToolStatus('Agent initialized.');
             } else if (event.type === 'skill_persona') {
@@ -974,7 +954,6 @@ export function ChatView() {
               console.error('SSE parse error:', e);
             }
           }
-        }
         if (streamFailed) break;
       }
     } catch (err: any) {

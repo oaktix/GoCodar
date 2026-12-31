@@ -1,11 +1,11 @@
-'use client';
+﻿'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { AiModelOption, PROVIDER_MODELS_MAP } from '@/lib/ai/models';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
 import { retrieveAiKey } from '@/lib/security/key-store';
-import { fetchProviderModels, validateProviderKey } from '@/lib/ai/models-fetcher';
+import { fetchProviderModels, validateProviderKey, fetchModelChecks, checkModels, ModelCheck } from '@/lib/ai/models-fetcher';
 import { UiError } from '@/lib/errors/ui-errors';
 import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 import { ModelListSkeleton } from '@/components/ui/SkeletonLoader';
@@ -33,6 +33,8 @@ export function AiProviderSettingsPanel() {
   const [modelsError, setModelsError] = useState<UiError | null>(null);
   const [lastSyncedTime, setLastSyncedTime] = useState<string | null>(null);
 
+  const [checks, setChecks] = useState<Record<string, ModelCheck>>({});
+  const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [isChecking, setIsChecking] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -79,6 +81,29 @@ export function AiProviderSettingsPanel() {
     // Reload only when the provider changes; key edits are validated on save.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
+
+  // Stored check results for the saved key. Only for the provider that key belongs to. No provider calls.
+  useEffect(() => {
+    const key = provider === user?.aiProvider ? retrieveAiKey() : null;
+    if (!key) {
+      setChecks({});
+      return;
+    }
+    fetchModelChecks(provider, key).then((list) => setChecks(Object.fromEntries(list.map((c) => [c.model, c]))));
+  }, [provider, user?.aiProvider]);
+
+  // Pick a model: if it has never been checked with the saved key, run one test now.
+  const pickModel = async (id: string) => {
+    setSelectedModel(id);
+    setCheckMsg(null);
+    const key = provider === user?.aiProvider ? retrieveAiKey() : null;
+    if (!key || checks[id]) return;
+    setCheckMsg('Testing this model with your key...');
+    const { results, error } = await checkModels(provider, key, [id]);
+    const r = results.find((x) => x.model === id);
+    if (r) setChecks((prev) => ({ ...prev, [id]: r }));
+    setCheckMsg(error ?? (r?.status === 'ok' ? 'This model works with your key.' : r?.reason ?? null));
+  };
 
   const availableSubProviders = useMemo(() => {
     if (provider !== 'openrouter') return [];
@@ -134,6 +159,10 @@ export function AiProviderSettingsPanel() {
       return;
     }
 
+    if (checks[selectedModel] && checks[selectedModel].status !== 'ok') {
+      setFormError(`${selectedModel} is not available for your key: ${checks[selectedModel].reason} Pick a model marked as working.`);
+      return;
+    }
     connectAiKey(provider, keyToUse, selectedModel);
     setSaved(true);
     setApiKey('');
@@ -314,19 +343,23 @@ export function AiProviderSettingsPanel() {
                 <select
                   aria-label="Select model"
                   value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
+                  onChange={(e) => void pickModel(e.target.value)}
                   size={Math.min(Math.max(filteredModels.length, 3), 8)}
                   className="w-full px-3 py-2 rounded bg-[#010120] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition font-mono"
                 >
                   {filteredModels.map((m) => (
                     <option key={m.id} value={m.id} className="py-1 px-2">
                       {m.name} {m.contextWindow ? `[${m.contextWindow}]` : ''}
-                      {m.unverified ? ' (unverified)' : ''}
+                      {checks[m.id]?.status === 'ok' ? ' � works' : checks[m.id] ? ' � unavailable' : ''}
                     </option>
                   ))}
                 </select>
               )}
             </>
+          )}
+
+          {checkMsg && (
+            <p role="status" className="text-[12px] font-mono text-[#c8f6f9]">{checkMsg}</p>
           )}
 
           {selectedIsFree && <FreeModelNotice />}
