@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,9 @@ export const dynamic = 'force-dynamic';
  * HTTP 409 from GitHub maps to PRD §73's "REPOSITORY CHANGED" state.
  */
 export async function POST(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   let body: { repo?: string; base?: string; head?: string; commitMessage?: string };
   try {
     body = await req.json();

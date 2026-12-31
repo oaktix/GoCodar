@@ -1,8 +1,10 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import { storeAiKey, clearAiKey } from '@/lib/security/key-store';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { getBrowserSupabase, setAccessToken } from '@/lib/supabase/browser';
 
 export interface UserProfile {
   id: string;
@@ -25,11 +27,23 @@ export interface UserProfile {
   isOnboarded: boolean;
 }
 
+/** Preferences stored on this device, keyed by Supabase user id. Identity is never stored here. */
+type Prefs = Omit<UserProfile, 'id' | 'email' | 'fullName' | 'avatarUrl' | 'githubConnected' | 'githubUsername' | 'githubAccessToken'>;
+
+const DEFAULT_PREFS: Prefs = {
+  aiKeyConnected: false,
+  supabaseConnected: false,
+  planId: 'builder',
+  isOnboarded: false,
+};
+
+const PREFS_PREFIX = 'gocodar_prefs:';
+
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isOnboarded: boolean;
-  /** true until the saved session has been read from storage. Gate UI on this to avoid flashing sign-in. */
+  /** true until the session and saved preferences have loaded. Gate UI on this. */
   isHydrating: boolean;
   isAuthModalOpen: boolean;
   openAuthModal: () => void;
@@ -37,7 +51,6 @@ interface AuthContextType {
   login: (email: string) => Promise<void>;
   register: (email: string, fullName: string) => Promise<void>;
   loginWithGitHub: () => void;
-  connectGitHub: (username: string) => void;
   selectRepo: (repo: string, branch?: string) => void;
   connectAiKey: (provider: string, apiKey: string, model?: string) => void;
   connectSupabase: (url: string, publishableKey: string) => void;
@@ -50,140 +63,167 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function githubLoginOf(session: Session | null): string | undefined {
+  const meta = (session?.user?.user_metadata || {}) as Record<string, unknown>;
+  const login = typeof meta.user_name === 'string' ? meta.user_name : typeof meta.preferred_username === 'string' ? meta.preferred_username : undefined;
+  return login || undefined;
+}
+
+function readPrefs(userId: string): Prefs {
+  try {
+    const raw = localStorage.getItem(PREFS_PREFIX + userId);
+    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) } : DEFAULT_PREFS;
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function writePrefs(userId: string, prefs: Prefs): void {
+  try {
+    localStorage.setItem(PREFS_PREFIX + userId, JSON.stringify(prefs));
+  } catch {
+    // Storage disabled: preferences last for this page only.
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // ZERO dummy user by default — user starts as null!
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isHydrating, setIsHydrating] = useState(true);
 
-  // Load session from localStorage or parse OAuth callback payload on client side
+  // Restore the Supabase session (and finish the GitHub redirect) and follow future changes.
   useEffect(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const urlParams = new URLSearchParams(window.location.search);
-        const ghSessionParam = urlParams.get('gh_session');
-
-        if (ghSessionParam) {
-          try {
-            const decodedUser = JSON.parse(atob(ghSessionParam));
-            saveUserSession(decodedUser);
-            // Clean URL query params
-            window.history.replaceState({}, document.title, window.location.pathname);
-            return;
-          } catch (e) {
-            console.error('Failed to parse OAuth session', e);
-          }
-        }
-
-        const savedUser = localStorage.getItem('gocodar_session');
-        if (savedUser) {
-          try {
-            setUser(JSON.parse(savedUser));
-          } catch {
-            // Corrupt session: clear it so the user can sign in again instead of looping on a broken state.
-            localStorage.removeItem('gocodar_session');
-          }
-        }
-      }
-    } catch {
-      // Ignore storage errors (e.g. storage disabled)
-    } finally {
-      setIsHydrating(false);
+    const sb = getBrowserSupabase();
+    if (!sb) {
+      setAuthReady(true);
+      return;
     }
+    let active = true;
+    sb.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session);
+      setAccessToken(data.session?.access_token ?? null);
+      setAuthReady(true);
+    });
+    const { data: sub } = sb.auth.onAuthStateChange((_event, next) => {
+      setSession(next);
+      setAccessToken(next?.access_token ?? null);
+    });
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
-  const saveUserSession = (updatedUser: UserProfile | null) => {
-    setUser(updatedUser);
-    try {
-      if (updatedUser) {
-        localStorage.setItem('gocodar_session', JSON.stringify(updatedUser));
-      } else {
-        localStorage.removeItem('gocodar_session');
-      }
-    } catch {}
-  };
+  // Load this user's saved preferences whenever the signed-in user changes.
+  const userId = session?.user?.id ?? null;
+  useEffect(() => {
+    if (!userId) {
+      setPrefs(null);
+      return;
+    }
+    setPrefs(readPrefs(userId));
+  }, [userId]);
 
-  const openAuthModal = () => setIsAuthModalOpen(true);
-  const closeAuthModal = () => setIsAuthModalOpen(false);
+  const updatePrefs = useCallback(
+    (patch: Partial<Prefs>) => {
+      if (!userId) return;
+      const next = { ...(prefs ?? DEFAULT_PREFS), ...patch };
+      setPrefs(next);
+      writePrefs(userId, next);
+    },
+    [userId, prefs]
+  );
 
-  const loginWithGitHub = () => {
-    const clientId = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || 'Ov23li9KxBawo446k4i7';
-    const redirectUri = encodeURIComponent(`${window.location.origin}/api/auth/callback/github`);
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=repo,user`;
-  };
+  const user = useMemo<UserProfile | null>(() => {
+    if (!session || !prefs) return null;
+    const u = session.user;
+    const meta = (u.user_metadata || {}) as Record<string, unknown>;
+    const login = githubLoginOf(session);
+    return {
+      ...prefs,
+      id: u.id,
+      email: u.email ?? '',
+      fullName: (typeof meta.full_name === 'string' && meta.full_name) || login,
+      avatarUrl: typeof meta.avatar_url === 'string' ? meta.avatar_url : undefined,
+      githubConnected: Boolean(login),
+      githubUsername: login,
+      // Only present right after GitHub sign-in or while the session keeps it; used for GitHub API calls.
+      githubAccessToken: session.provider_token ?? undefined,
+    };
+  }, [session, prefs]);
 
-  const connectGitHub = (username: string) => {
-    if (!user) return;
-    const updated = { ...user, githubConnected: true, githubUsername: username };
-    saveUserSession(updated);
-  };
+  const openAuthModal = useCallback(() => setIsAuthModalOpen(true), []);
+  const closeAuthModal = useCallback(() => setIsAuthModalOpen(false), []);
 
-  const selectRepo = (repo: string, branch = 'main') => {
-    if (!user) return;
-    const updated = { ...user, selectedRepo: repo, selectedBranch: branch };
-    saveUserSession(updated);
-  };
+  const loginWithGitHub = useCallback(() => {
+    const sb = getBrowserSupabase();
+    if (!sb) return;
+    void sb.auth.signInWithOAuth({
+      provider: 'github',
+      options: {
+        redirectTo: `${window.location.origin}/app`,
+        // repo: read and write repository contents for the agent branches. read:user: profile.
+        scopes: 'repo read:user',
+      },
+    });
+  }, []);
+
+  const selectRepo = (repo: string, branch = 'main') => updatePrefs({ selectedRepo: repo, selectedBranch: branch });
 
   const connectAiKey = (provider: string, apiKey: string, model?: string) => {
-    if (!user) return;
-    // Persist the raw key to client-side store (obfuscated, separate from session JSON)
-    storeAiKey(apiKey);
-    const updated = {
-      ...user,
+    if (apiKey) storeAiKey(apiKey);
+    updatePrefs({
       aiKeyConnected: true,
       aiProvider: provider,
-      aiModel: model || (provider === 'anthropic' ? 'claude-sonnet-5-6' : provider === 'openai' ? 'gpt-4o' : provider === 'gemini' ? 'gemini-2.5-flash' : DEFAULT_CLIENT_OPENROUTER_MODEL),
-    };
-    saveUserSession(updated);
+      aiModel:
+        model ||
+        (provider === 'anthropic'
+          ? 'claude-sonnet-5-6'
+          : provider === 'openai'
+          ? 'gpt-4o'
+          : provider === 'gemini'
+          ? 'gemini-2.5-flash'
+          : DEFAULT_CLIENT_OPENROUTER_MODEL),
+    });
   };
 
-  const connectSupabase = (url: string, publishableKey: string) => {
-    if (!user) return;
-    const updated = { ...user, supabaseConnected: true, supabaseUrl: url, supabasePublishableKey: publishableKey };
-    saveUserSession(updated);
-  };
+  const connectSupabase = (url: string, publishableKey: string) =>
+    updatePrefs({ supabaseConnected: true, supabaseUrl: url, supabasePublishableKey: publishableKey });
 
-  const updateTheme = (theme: string) => {
-    if (!user) return;
-    const updated = { ...user, theme };
-    saveUserSession(updated);
-  };
+  const updateTheme = (theme: string) => updatePrefs({ theme });
+  const updatePlan = (planId: 'free' | 'builder' | 'pro' | 'team') => updatePrefs({ planId });
+  const completeOnboarding = () => updatePrefs({ isOnboarded: true });
 
-  const updatePlan = (planId: 'free' | 'builder' | 'pro' | 'team') => {
-    if (!user) return;
-    const updated = { ...user, planId };
-    saveUserSession(updated);
-  };
-
-  const completeOnboarding = () => {
-    if (!user) return;
-    const updated = { ...user, isOnboarded: true };
-    saveUserSession(updated);
-  };
-
-  const logout = () => {
+  const logout = useCallback(() => {
     clearAiKey();
-    saveUserSession(null);
-  };
+    setAccessToken(null);
+    void getBrowserSupabase()?.auth.signOut();
+    setSession(null);
+  }, []);
 
   const deleteAccount = async () => {
-    saveUserSession(null);
+    if (userId) {
+      try {
+        localStorage.removeItem(PREFS_PREFIX + userId);
+      } catch {}
+    }
+    logout();
   };
 
-  const login = async (email: string) => {
-    loginWithGitHub();
-  };
+  const login = async () => loginWithGitHub();
+  const register = async () => loginWithGitHub();
 
-  const register = async (email: string, fullName: string) => {
-    loginWithGitHub();
-  };
+  const isHydrating = !authReady || (Boolean(session) && prefs === null);
+  const isOnboarded = Boolean(user?.isOnboarded && user?.githubConnected && user?.selectedRepo && user?.aiKeyConnected);
 
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated: Boolean(user),
-        isOnboarded: Boolean(user?.isOnboarded && user?.githubConnected && user?.selectedRepo && user?.aiKeyConnected),
+        isOnboarded,
         isHydrating,
         isAuthModalOpen,
         openAuthModal,
@@ -191,7 +231,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         register,
         loginWithGitHub,
-        connectGitHub,
         selectRepo,
         connectAiKey,
         connectSupabase,

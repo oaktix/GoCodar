@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 import { gitStatus, createBranch, commit, push, getDiff, getLog, revert } from '@/lib/tools/git';
 import { buildError } from '@/lib/errors';
 import path from 'path';
@@ -20,6 +21,9 @@ function guardPath(p: string): string | null {
 // In production this should be a CSRF-safe token verified server-side.
 
 export async function POST(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   let body: Record<string, unknown>;
   try {
     body = await req.json();

@@ -22,12 +22,12 @@ export const dynamic = 'force-dynamic';
  *  - The client fires it once after a run finishes when no secret is configured
  *    (dev / simple deployments).
  *
- * Auth: if GOCODAR_WORKER_SECRET (or CRON_SECRET) is set, a matching bearer
- * token is required. If neither is set the endpoint is open (local dev).
+ * Auth: requires `Authorization: Bearer <GOCODAR_WORKER_SECRET>`. Fails closed: if the secret
+ * is not configured, nothing runs. Browsers never call this endpoint.
  */
 function isAuthorized(req: NextRequest): boolean {
-  const expected = process.env.GOCODAR_WORKER_SECRET || process.env.CRON_SECRET;
-  if (!expected) return true;
+  const expected = process.env.GOCODAR_WORKER_SECRET || process.env.CRON_SECRET || '';
+  if (expected.length < 16) return false;
   const header = req.headers.get('authorization') || '';
   return header === `Bearer ${expected}`;
 }

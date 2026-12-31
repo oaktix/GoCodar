@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 
 export const runtime = 'nodejs';
@@ -9,6 +10,9 @@ export const dynamic = 'force-dynamic';
  * GET /api/verification/status?runId=<agent_run_logs.id>
  */
 export async function GET(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const runId = req.nextUrl.searchParams.get('runId');
   if (!runId) {
     return NextResponse.json({ data: null, error: { code: 'INVALID_INPUT', message: 'runId is required.' } }, { status: 400 });
@@ -22,6 +26,7 @@ export async function GET(req: NextRequest) {
       .from('agent_run_logs')
       .select('id, status, verification_status, verification_output, agent_branch, completed_at')
       .eq('id', runId)
+      .eq('user_id', auth.id)
       .single();
     if (error || !data) {
       return NextResponse.json({ data: null, error: { code: 'NOT_FOUND', message: 'Run not found.' } }, { status: 404 });

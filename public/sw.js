@@ -83,16 +83,25 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 // ── Push Subscription Change: Re-subscribe automatically ─────────────────
+// The browser rotated the subscription. Re-subscribe with the SAME application server key (required),
+// then tell the server which old endpoint to replace so the device keeps its notifications.
 self.addEventListener('pushsubscriptionchange', (event) => {
+  const oldSub = event.oldSubscription;
+  const appKey = event.newSubscription?.options?.applicationServerKey || oldSub?.options?.applicationServerKey;
+  const resubscribe = event.newSubscription
+    ? Promise.resolve(event.newSubscription)
+    : self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+
   event.waitUntil(
-    self.registration.pushManager
-      .subscribe({ userVisibleOnly: true })
-      .then((subscription) =>
-        fetch('/api/notifications/subscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(subscription),
-        })
-      )
+    resubscribe.then((subscription) =>
+      fetch('/api/notifications/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...subscription.toJSON(),
+          oldEndpoint: oldSub?.endpoint,
+        }),
+      })
+    )
   );
 });

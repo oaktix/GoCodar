@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useState, useEffect } from 'react';
 import {
@@ -85,9 +85,9 @@ export function PushNotificationManager() {
         {/* Feature points */}
         <ul className="space-y-1 pl-1">
           {[
-            '✓ Build completed or failed',
-            '✓ Deployment went live',
-            '✓ AI agent waiting for approval',
+            'Build completed or failed',
+            'Deployment went live',
+            'AI agent finished or needs you',
           ].map((item) => (
             <li key={item} className="text-[11px] text-white/50">{item}</li>
           ))}

@@ -287,9 +287,6 @@ export function ChatView() {
       try {
         // Self-healing: if the previous tick invocation died (timeout/crash),
         // re-fire it roughly every 30s while the job is still queued.
-        if (attempts % 6 === 0) {
-          fetch('/api/verification/tick', { method: 'POST' }).catch(() => {});
-        }
         const res = await fetch(`/api/verification/status?runId=${encodeURIComponent(runId)}`);
         if (!res.ok) return;
         const json = await res.json();
@@ -998,7 +995,6 @@ export function ChatView() {
       // Kick the background verification worker once (harmless no-op when a
       // dedicated worker or cron is deployed), then poll for its result.
       if (verificationQueuedRef.current && activeRunIdRef.current) {
-        fetch('/api/verification/tick', { method: 'POST' }).catch(() => {});
         startVerificationPolling();
         verificationQueuedRef.current = false;
       }

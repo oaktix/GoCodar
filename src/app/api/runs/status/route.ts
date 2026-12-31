@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 
 export const runtime = 'nodejs';
@@ -31,6 +32,9 @@ export function recordRunInMemory(runId: string, data: any) {
  * Allows clients to query run state when reconnecting after mobile sleep / visibility change.
  */
 export async function GET(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const runId = req.nextUrl.searchParams.get('runId');
   if (!runId) {
     return NextResponse.json(
@@ -46,6 +50,7 @@ export async function GET(req: NextRequest) {
         .from('agent_run_logs')
         .select('id, mode, status, repo, base_branch, agent_branch, request_text, completion_summary, files_written, verification_status, rounds, created_at')
         .eq('id', runId)
+        .eq('user_id', auth.id)
         .maybeSingle();
 
       if (!error && data) {
@@ -73,7 +78,7 @@ export async function GET(req: NextRequest) {
 
   // 2. Fallback to in-memory run cache
   const cached = globalThis.__gocodar_run_cache?.get(runId);
-  if (cached) {
+  if (cached && cached.user_id === auth.id) {
     return NextResponse.json({
       data: cached,
       error: null,

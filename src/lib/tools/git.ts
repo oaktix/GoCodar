@@ -115,8 +115,16 @@ export async function push(
   remote = 'origin',
 ): Promise<GitOperationResult> {
   const cwd = safeCwd(workspacePath);
+  // Names go into a shell command: allow only safe git ref characters.
+  const SAFE_REF = /^[A-Za-z0-9._\/-]{1,120}$/;
+  if (!SAFE_REF.test(remote) || remote.includes('..')) {
+    return { success: false, output: '', error: 'Invalid remote name.' };
+  }
   const branchResult = await runCommand('git rev-parse --abbrev-ref HEAD', { cwd });
   const branch = branchResult.stdout.trim();
+  if (!SAFE_REF.test(branch) || branch.includes('..')) {
+    return { success: false, output: '', error: 'Invalid branch name.' };
+  }
   const result = await runCommand(`git push ${remote} ${branch} --set-upstream`, { cwd });
   return {
     success: result.exitCode === 0,

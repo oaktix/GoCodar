@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,9 @@ const MAX_PATCH_CHARS = 8000;
  * cloning anything client-side.
  */
 export async function GET(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const sp = req.nextUrl.searchParams;
   const repo = sp.get('repo');
   const base = sp.get('base');

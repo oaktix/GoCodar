@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { requireUser } from '@/lib/auth/server';
 import path from 'path';
 import { NextRequest } from 'next/server';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
@@ -9,6 +10,7 @@ import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
 import { recordRunInMemory } from '@/app/api/runs/status/route';
 import { buildRemoteMemoryContext } from '@/lib/memory/reader';
 import { compileSpecialistPrompt } from '@/lib/skills/registry';
+import { notifyUser } from '@/lib/notifications/server';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -315,6 +317,7 @@ interface AgentRunLogInit {
   repo?: string;
   base_branch?: string;
   request_text?: string;
+  user_id?: string;
 }
 
 type AgentRunLogPatch = Partial<{
@@ -587,6 +590,9 @@ async function parseAndAutoStageCodeBlocks(
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const body = await req.json();
   const {
     messages: clientMessages,
@@ -599,9 +605,21 @@ export async function POST(req: NextRequest) {
     mode,
   } = body;
 
-  const effectiveGithubToken = githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  // Only the signed-in user's own GitHub token is used. No platform token fallback.
+  const effectiveGithubToken = typeof githubToken === 'string' ? githubToken : undefined;
   // BYOK only: the agent always runs on the caller's own key. No platform key fallback.
   const effectiveApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+
+  // Push alert for this run's user. Awaited (not fire-and-forget) so serverless does not freeze it.
+  // Subject to notifyUser's own timeouts and error handling, so it never fails the run.
+  const notifyRun = (kind: 'run_completed' | 'attention' | 'run_failed', title: string, detail: string) =>
+    notifyUser(auth.githubUsername ?? '', {
+      type: kind,
+      title,
+      body: `${repo ? `${repo}: ` : ''}${detail}`.slice(0, 200),
+      url: '/app',
+      tag: 'gocodar-run',
+    });
 
   if (!effectiveApiKey) {
     return new Response(
@@ -800,6 +818,7 @@ ${executionMode === 'plan'
           repo,
           base_branch: branch,
           request_text: lastUserPrompt.slice(0, 4000),
+          user_id: auth.id,
         });
         runLogId = createdRunLogId;
         await updateRunLog(runLogId, { agent_branch: activeBranch });
@@ -1101,13 +1120,23 @@ ${executionMode === 'plan'
           }
 
           await finalizeDone(summary, mergeData);
+          const verificationFailed = Boolean(ver && ver !== 'queued' && !ver.ok);
           await updateRunLog(runLogId, {
-            status: ver && ver !== 'queued' && !ver.ok ? 'completed_verification_failed' : 'completed',
+            status: verificationFailed ? 'completed_verification_failed' : 'completed',
             completion_summary: summary.slice(0, 4000),
             files_written: writtenFileCount,
             rounds: turn,
             agent_branch: activeBranch,
           });
+
+          const firstLine = summary.split('\n').find((l) => l.trim())?.trim() || 'Run finished';
+          if (verificationFailed) {
+            await notifyRun('attention', 'Build failed on agent branch', 'Review the logs before merging.');
+          } else if (executionMode === 'plan') {
+            await notifyRun('attention', 'Plan ready for review', firstLine);
+          } else {
+            await notifyRun('run_completed', 'Agent finished', firstLine);
+          }
         };
 
         while (turn < MAX_ROUNDS) {
@@ -1136,6 +1165,7 @@ ${executionMode === 'plan'
             }
             enqueue({ type: 'error', error: `Model API error (${modelRes.status}): ${errText}` });
             await updateRunLog(runLogId, { status: 'failed', error_message: `Model API error ${modelRes.status}`.slice(0, 2000), rounds: turn });
+            await notifyRun('run_failed', 'Agent run failed', `Model API error ${modelRes.status}. Open GoCodar to retry or switch model.`);
             break;
           }
 
@@ -1154,6 +1184,7 @@ ${executionMode === 'plan'
             }
             enqueue({ type: 'error', error: `Model error: ${errMsg}` });
             await updateRunLog(runLogId, { status: 'failed', error_message: `Model error: ${errMsg}`.slice(0, 2000), rounds: turn });
+            await notifyRun('run_failed', 'Agent run failed', 'The model returned an error. Open GoCodar to retry.');
             break;
           }
 
@@ -1323,6 +1354,7 @@ ${executionMode === 'plan'
             }
             enqueue({ type: 'error', error: 'AI model returned an empty response. Please try again or switch to a different model.' });
             await updateRunLog(runLogId, { status: 'failed', error_message: 'Model returned an empty response.', rounds: turn });
+            await notifyRun('run_failed', 'Agent run failed', 'The model returned an empty response.');
             break;
           }
           if (isWorker) emptyReplies = 0;
@@ -1511,11 +1543,13 @@ ${executionMode === 'plan'
               agent_branch: activeBranch,
             });
             await finalizeDone(notice);
+            await notifyRun('attention', 'Agent needs you', 'Turn limit reached. Open GoCodar to continue the run.');
           }
         }
       } catch (err: any) {
         enqueue({ type: 'error', error: err?.message || 'Agent stream failed.' });
         await updateRunLog(runLogId, { status: 'failed', error_message: String(err?.message || err).slice(0, 2000) });
+        await notifyRun('run_failed', 'Agent run failed', 'Something stopped the run. Open GoCodar to see why.');
       } finally {
         controller.close();
       }

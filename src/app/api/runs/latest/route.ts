@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 
 export const runtime = 'nodejs';
@@ -10,6 +11,9 @@ export const dynamic = 'force-dynamic';
  * (branch to merge, verification status, summary).
  */
 export async function GET(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const repo = req.nextUrl.searchParams.get('repo');
   if (!repo) {
     return NextResponse.json({ data: null, error: { code: 'INVALID_INPUT', message: 'repo is required.' } }, { status: 400 });
@@ -23,6 +27,7 @@ export async function GET(req: NextRequest) {
       .from('agent_run_logs')
       .select('id, mode, status, repo, base_branch, agent_branch, request_text, completion_summary, files_written, verification_status, created_at')
       .eq('repo', repo)
+      .eq('user_id', auth.id)
       .order('created_at', { ascending: false })
       .limit(1);
     if (error) throw error;

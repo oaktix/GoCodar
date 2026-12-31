@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,6 +12,9 @@ const PROTECTED_BRANCHES = new Set(['main', 'master', 'develop', 'production']);
  * user-facing branches.
  */
 export async function DELETE(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const sp = req.nextUrl.searchParams;
   const repo = sp.get('repo');
   const branch = sp.get('branch');

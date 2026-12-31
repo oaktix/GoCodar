@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/auth/server';
 import { getDeploymentAdapter } from '@/lib/deployment/factory';
 import { DeploymentConfig, DeploymentProvider } from '@/lib/deployment/types';
 import { buildError } from '@/lib/errors';
@@ -7,6 +8,9 @@ import { recordAuditEvent } from '@/lib/security/audit';
 // POST /api/deploy
 // Trigger deployment or rollback
 export async function POST(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   let body: any;
   try {
     body = await req.json();
@@ -83,6 +87,9 @@ export async function POST(req: NextRequest) {
 // GET /api/deploy?provider=...&token=...&projectId=...&deploymentId=...
 // Poll status of an ongoing deployment
 export async function GET(req: NextRequest) {
+  const auth = await requireUser(req);
+  if (auth instanceof Response) return auth;
+
   const { searchParams } = new URL(req.url);
   const provider = searchParams.get('provider') as DeploymentProvider;
   const token = searchParams.get('token');
