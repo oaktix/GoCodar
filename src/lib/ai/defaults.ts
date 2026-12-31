@@ -30,8 +30,8 @@ export const RETIRED_MODEL_SLUGS: string[] = [
   'google/gemini-2.0-flash', 'google/gemini-2.0-flash-001', 'google/gemini-2.5-flash', 'google/gemini-2.5-pro',
   'google/gemini-4-argon', 'meta-llama/llama-3.1-70b-instruct', 'meta-llama/llama-3.3-70b-instruct:free',
   // Direct providers (bare IDs)
-  'gpt-6.2-sol', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-preview', 'o1-mini', 'o3', 'o3-mini', 'o4-mini',
-  'claude-sonnet-5-6', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229', 'claude-3-haiku-20240307',
+  'gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-preview', 'o1-mini', 'o3', 'o3-mini', 'o4-mini',
+  'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229', 'claude-3-haiku-20240307',
   'claude-3-7-sonnet-latest', 'claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5-20251001',
   'gemini-2.0-flash', 'gemini-2.0-flash-exp', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-1.5-pro-latest',
   'gemini-1.5-flash-latest', 'gemini-1.5-flash-8b', 'gemini-4-argon',
