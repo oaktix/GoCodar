@@ -1,4 +1,5 @@
 import { OPENAI_COMPATIBLE_ENDPOINTS } from './defaults';
+import { openAiCompatParams, anthropicParams } from './request-params';
 
 /**
  * Real availability check for one model with one user's key: a single one-token request.
@@ -58,14 +59,15 @@ function fetchProbe(provider: string, apiKey: string, model: string): Promise<Re
       method: 'POST',
       signal,
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], ...anthropicParams(model), max_tokens: 1 }),
     });
   }
 
   const endpoint = OPENAI_COMPATIBLE_ENDPOINTS[provider];
   if (!endpoint) throw new Error('unsupported provider');
-  // OpenAI's newer models reject max_tokens; max_completion_tokens is accepted everywhere it matters.
-  const limit = provider === 'openai' ? { max_completion_tokens: 1 } : { max_tokens: 1 };
+  // One output token: this checks reachability and access, not a real answer. Parameters per model.
+  const params = openAiCompatParams(provider, model);
+  const tokenField = 'max_completion_tokens' in params ? { max_completion_tokens: 1 } : { max_tokens: 1 };
   const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
   if (provider === 'openrouter') {
     headers['HTTP-Referer'] = 'https://gocodar.dev';
@@ -75,6 +77,6 @@ function fetchProbe(provider: string, apiKey: string, model: string): Promise<Re
     method: 'POST',
     signal,
     headers,
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], ...limit }),
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], ...params, ...tokenField }),
   });
 }

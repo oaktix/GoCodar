@@ -3,6 +3,7 @@ import { requireUser } from '@/lib/auth/server';
 import path from 'path';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 import { runCommand } from '@/lib/sandbox/runner';
+import { openAiCompatParams, anthropicParams } from '@/lib/ai/request-params';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
@@ -943,8 +944,7 @@ ${executionMode === 'plan'
             const reqBody: Record<string, unknown> = {
               model: normalizedModel,
               messages: turnMessages,
-              temperature: 0.1,
-              max_tokens: 4096,
+              ...openAiCompatParams(provider, normalizedModel),
             };
             if (useTools) {
               reqBody.tools = activeAgentTools;
@@ -968,10 +968,9 @@ ${executionMode === 'plan'
 
           const reqBody: Record<string, unknown> = {
             model: normalizedModel,
-            max_tokens: 4096,
             system: sysContent,
             messages: turnMessages,
-            temperature: 0.1,
+            ...anthropicParams(normalizedModel),
           };
           if (useTools) {
             reqBody.tools = activeAgentTools.map((t: any) => ({
