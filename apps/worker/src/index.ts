@@ -98,6 +98,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://localhost');
   const isGet = req.method === 'GET' || req.method === 'HEAD';
 
+  // Root: a readable answer for anyone who opens the URL in a browser.
+  if (isGet && url.pathname === '/') {
+    return send(res, 200, {
+      service: 'gocodar-worker',
+      status: 'ok',
+      endpoints: ['/health', '/internal/status (requires bearer secret)'],
+    });
+  }
+
   if (isGet && url.pathname === '/health') {
     return send(res, 200, {
       status: 'ok',
