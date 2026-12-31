@@ -1,3 +1,4 @@
+import { ANTHROPIC_MODELS } from '../models';
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
 
 export class AnthropicAdapter implements AIProviderAdapter {
@@ -11,7 +12,7 @@ export class AnthropicAdapter implements AIProviderAdapter {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'claude-haiku-4-5-20251001',
+          model: 'claude-haiku-5-5',
           max_tokens: 1,
           messages: [{ role: 'user', content: 'ping' }],
         }),
@@ -52,11 +53,16 @@ export class AnthropicAdapter implements AIProviderAdapter {
     }
 
     // Static fallback (current models only). Never used when a key was rejected; see the models route.
-    return [
-      { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', provider: 'anthropic', contextWindow: 1000000, supportsVision: true, supportsTools: true },
-      { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', provider: 'anthropic', contextWindow: 1000000, supportsVision: true, supportsTools: true },
-      { id: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5', provider: 'anthropic', contextWindow: 200000, supportsVision: true, supportsTools: true },
-    ];
+    // Built-in list (shared with the UI). Used only when the live provider list is unavailable.
+    return ANTHROPIC_MODELS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      provider: 'anthropic',
+      contextWindow: 1000000,
+      supportsTools: true,
+      supportsVision: true,
+      supportsReasoning: false,
+    }));
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {

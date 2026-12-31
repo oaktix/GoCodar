@@ -1,4 +1,4 @@
-export const DEFAULT_FALLBACK_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+export const DEFAULT_FALLBACK_MODEL = 'google/gemma-4-31b-it:free';
 
 export const OPENAI_COMPATIBLE_ENDPOINTS: Record<string, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -16,10 +16,25 @@ export const DEFAULT_CLIENT_OPENROUTER_MODEL = DEFAULT_FALLBACK_MODEL;
 
 export const DEFAULT_SERVER_OPENROUTER_MODEL = DEFAULT_FALLBACK_MODEL;
 
+/**
+ * Model IDs that no longer work (retired or shut down), per provider docs, Dec 2026.
+ * A saved or requested ID in this list is replaced with the provider's current default.
+ */
 export const RETIRED_MODEL_SLUGS: string[] = [
-  'openai/gpt-3.5-turbo-0301',
-  'openai/gpt-4-0314',
-  'openai/o1-preview',
+  // OpenRouter
+  'openai/gpt-3.5-turbo', 'openai/gpt-3.5-turbo-0301', 'openai/gpt-4', 'openai/gpt-4-0314', 'openai/gpt-4-turbo',
+  'openai/gpt-4o', 'openai/gpt-4o-mini', 'openai/gpt-4.1', 'openai/o1', 'openai/o1-preview', 'openai/o1-mini',
+  'openai/o3', 'openai/o3-mini', 'openai/o4-mini', 'openai/gpt-5', 'openai/gpt-5-mini', 'openai/gpt-5-nano',
+  'anthropic/claude-3.5-sonnet', 'anthropic/claude-3-opus', 'anthropic/claude-3-haiku', 'anthropic/claude-opus-4.1',
+  'anthropic/claude-sonnet-4', 'anthropic/claude-sonnet-4.5', 'anthropic/claude-haiku-4.5',
+  'google/gemini-2.0-flash', 'google/gemini-2.0-flash-001', 'google/gemini-2.5-flash', 'google/gemini-2.5-pro',
+  'google/gemini-4-argon', 'meta-llama/llama-3.1-70b-instruct', 'meta-llama/llama-3.3-70b-instruct:free',
+  // Direct providers (bare IDs)
+  'gpt-6.2-sol', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-preview', 'o1-mini', 'o3', 'o3-mini', 'o4-mini',
+  'claude-sonnet-5-6', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229', 'claude-3-haiku-20240307',
+  'claude-3-7-sonnet-latest', 'claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5-20251001',
+  'gemini-2.0-flash', 'gemini-2.0-flash-exp', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-1.5-pro-latest',
+  'gemini-1.5-flash-latest', 'gemini-1.5-flash-8b', 'gemini-4-argon',
 ];
 
 export function isRetiredModelSlug(slug: string): boolean {
@@ -45,8 +60,8 @@ export function resolveModel(provider: string, model?: string): string {
   }
   if (provider === 'openai') {
     const cleaned = m.replace(/^openai\//, '');
-    if (!m || isRetiredModelSlug(m)) return 'gpt-4o';
-    return cleaned || 'gpt-4o';
+    if (!m || isRetiredModelSlug(m)) return 'gpt-6.2-sol';
+    return cleaned || 'gpt-6.2-sol';
   }
   if (provider === 'anthropic') {
     const cleaned = m.replace(/^anthropic\//, '');
@@ -57,7 +72,7 @@ export function resolveModel(provider: string, model?: string): string {
   }
   if (provider === 'gemini') {
     const cleaned = m.replace(/^google\//, '');
-    if (!m || isRetiredModelSlug(m)) return 'gemini-2.5-flash';
+    if (!m || isRetiredModelSlug(m)) return 'gemini-3.8-flash';
     return cleaned;
   }
   return m;

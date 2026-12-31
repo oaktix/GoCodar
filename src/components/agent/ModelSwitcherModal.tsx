@@ -119,7 +119,7 @@ export function ModelSwitcherModal({ isOpen, onClose, currentModel, currentProvi
 
   if (!isOpen) return null;
 
-  const categories = provider === 'openrouter' ? ['all', 'free', 'anthropic', 'openai', 'deepseek', 'meta-llama', 'google', 'qwen'] : [];
+  const categories = provider === 'openrouter' ? ['all', 'free', 'anthropic', 'openai', 'google', 'deepseek', 'qwen', 'x-ai', 'mistralai'] : [];
   const worksCount = Object.values(checks).filter((c) => c.status === 'ok').length;
   const uncheckedVisible = filteredModels.filter((m) => !checks[m.id]).slice(0, 12).map((m) => m.id);
 

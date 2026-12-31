@@ -182,9 +182,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         (provider === 'anthropic'
           ? 'claude-sonnet-5-6'
           : provider === 'openai'
-          ? 'gpt-4o'
+          ? 'gpt-6.2-sol'
           : provider === 'gemini'
-          ? 'gemini-2.5-flash'
+          ? 'gemini-3.8-flash'
           : DEFAULT_CLIENT_OPENROUTER_MODEL),
     });
   };

@@ -1,5 +1,12 @@
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
 import { DEFAULT_SERVER_OPENROUTER_MODEL } from '../defaults';
+import { PROVIDER_MODELS_MAP } from '../models';
+
+function parseCtx(s?: string): number | undefined {
+  if (!s) return undefined;
+  const n = parseFloat(s);
+  return /m$/i.test(s) ? n * 1_000_000 : n * 1_000;
+}
 
 export class OpenRouterAdapter implements AIProviderAdapter {
   async validateCredential(apiKey: string): Promise<boolean> {
@@ -38,14 +45,15 @@ export class OpenRouterAdapter implements AIProviderAdapter {
       // Fallback below
     }
 
-    return [
-      { id: 'meta-llama/llama-3.3-70b-instruct:free', name: '⚡ [FREE] Meta: Llama 3.3 70B Instruct', provider: 'openrouter', contextWindow: 128000, supportsTools: true },
-      { id: 'deepseek/deepseek-r1:free', name: '⚡ [FREE] DeepSeek: DeepSeek R1', provider: 'openrouter', contextWindow: 64000, supportsTools: true, supportsReasoning: true },
-      { id: 'qwen/qwen-2.5-coder-32b-instruct:free', name: '⚡ [FREE] Qwen: 2.5 Coder 32B Instruct', provider: 'openrouter', contextWindow: 128000, supportsTools: true },
-      { id: 'anthropic/claude-3.5-sonnet', name: 'Anthropic: Claude 3.5 Sonnet', provider: 'openrouter', contextWindow: 200000, supportsTools: true, supportsVision: true },
-      { id: 'openai/gpt-4o', name: 'OpenAI: GPT-4o', provider: 'openrouter', contextWindow: 128000, supportsTools: true, supportsVision: true },
-      { id: 'openai/gpt-4o-mini', name: 'OpenAI: GPT-4o Mini', provider: 'openrouter', contextWindow: 128000, supportsTools: true, supportsVision: true },
-    ];
+    return PROVIDER_MODELS_MAP.openrouter.map((m) => ({
+      id: m.id,
+      name: m.name,
+      provider: 'openrouter',
+      contextWindow: parseCtx(m.contextWindow),
+      supportsTools: true,
+      supportsVision: false,
+      supportsReasoning: false,
+    }));
   }
 
   /**

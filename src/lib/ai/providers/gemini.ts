@@ -1,3 +1,4 @@
+import { GEMINI_MODELS } from '../models';
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
 
 export class GeminiAdapter implements AIProviderAdapter {
@@ -39,14 +40,16 @@ export class GeminiAdapter implements AIProviderAdapter {
       }
     }
 
-    return [
-      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
-      { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
-      { id: 'gemini-2.0-flash-exp', name: 'Gemini 2.0 Flash (Experimental)', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
-      { id: 'gemini-1.5-pro-latest', name: 'Gemini 1.5 Pro', provider: 'gemini', contextWindow: 2097152, supportsVision: true, supportsTools: true },
-      { id: 'gemini-1.5-flash-latest', name: 'Gemini 1.5 Flash', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
-      { id: 'gemini-1.5-flash-8b', name: 'Gemini 1.5 Flash 8B', provider: 'gemini', contextWindow: 1048576, supportsVision: true, supportsTools: true },
-    ];
+    // Built-in list (shared with the UI). Used only when the live provider list is unavailable.
+    return GEMINI_MODELS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      provider: 'gemini',
+      contextWindow: 1000000,
+      supportsTools: true,
+      supportsVision: true,
+      supportsReasoning: false,
+    }));
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {

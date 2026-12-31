@@ -1,3 +1,4 @@
+import { OPENAI_MODELS } from '../models';
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
 
 export class OpenAIAdapter implements AIProviderAdapter {
@@ -36,11 +37,10 @@ export class OpenAIAdapter implements AIProviderAdapter {
           // Sort prioritizing primary models first
           items.sort((a: any, b: any) => {
             const prio = (id: string) => {
-              if (id === 'gpt-4o') return 1;
-              if (id === 'gpt-4o-mini') return 2;
-              if (id.startsWith('o1')) return 3;
-              if (id.startsWith('o3')) return 4;
-              if (id.includes('turbo')) return 5;
+              if (id === 'gpt-6.2-sol') return 1;
+              if (id === 'gpt-6.3-astra') return 2;
+              if (id === 'gpt-6.1-terra') return 3;
+              if (id === 'gpt-6-luna') return 4;
               return 10;
             };
             return prio(a.id) - prio(b.id);
@@ -62,14 +62,16 @@ export class OpenAIAdapter implements AIProviderAdapter {
       }
     }
 
-    return [
-      { id: 'gpt-4o', name: 'GPT-4o (Omni Flagship)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsVision: true },
-      { id: 'gpt-4o-mini', name: 'GPT-4o Mini (Fast & Cheap)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsVision: true },
-      { id: 'o1-preview', name: 'o1 Preview (Reasoning)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsReasoning: true },
-      { id: 'o1-mini', name: 'o1 Mini (Fast Reasoning)', provider: 'openai', contextWindow: 128000, supportsTools: true, supportsReasoning: true },
-      { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', provider: 'openai', contextWindow: 128000, supportsTools: true },
-      { id: 'gpt-3.5-turbo', name: 'GPT-3.5 Turbo', provider: 'openai', contextWindow: 16385, supportsTools: true },
-    ];
+    // Built-in list (shared with the UI). Used only when the live provider list is unavailable.
+    return OPENAI_MODELS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      provider: 'openai',
+      contextWindow: 1000000,
+      supportsTools: true,
+      supportsVision: true,
+      supportsReasoning: true,
+    }));
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {
