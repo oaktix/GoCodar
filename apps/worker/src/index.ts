@@ -83,7 +83,10 @@ async function checkDatabase(): Promise<'ok' | 'error' | 'not_configured'> {
   const client = getDb();
   if (!client) return 'not_configured';
   try {
-    const { error } = await client.from('agent_jobs').select('id', { count: 'exact', head: true });
+    // Bounded: an unreachable database must not hang the status check (or pile up cron requests).
+    const query = client.from('agent_jobs').select('id', { count: 'exact', head: true });
+    const timeout = new Promise<{ error: { code: string } }>((resolve) => setTimeout(() => resolve({ error: { code: 'timeout' } }), 5_000));
+    const { error } = await Promise.race([query.then((r) => ({ error: r.error })), timeout]);
     if (error) {
       log('error', 'database check failed', { code: error.code ?? 'unknown' });
       return 'error';
