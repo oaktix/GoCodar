@@ -1,4 +1,4 @@
-﻿# GoCodar architecture
+# GoCodar architecture
 
 ## Components
 | Piece | Where | Runs on | Notes |
@@ -33,8 +33,7 @@ Users' AI provider keys are entered in the app, tested against the provider, and
 ## Database
 `src/lib/db/schema.sql` is the base schema. Migrations live in `supabase/migrations/`, applied in order:
 - `0002_owner_scoped_rls.sql`: run ownership (`agent_run_logs.user_id`) and RLS on every public table.
-
-`push_subscriptions` is defined at the end of `schema.sql` (RLS on, no policies).
+- `0003_push_subscriptions.sql`: web push subscriptions (RLS on, no policies; server uses the secret key).
 
 ## Roadmap (not built yet)
 - **Agent loop on the worker.** Today the 1,500-line agent loop runs inside a Vercel request, which is capped at 120 s and loses state on disconnect. The plan is a job table claimed by the worker with `FOR UPDATE SKIP LOCKED`, progress written to Supabase, and the UI reading progress from the database. This is a large refactor and is not done.

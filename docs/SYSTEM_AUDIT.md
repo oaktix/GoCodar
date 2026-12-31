@@ -1,4 +1,4 @@
-﻿# GoCodar system audit and status
+# GoCodar system audit and status
 
 Status as of this commit. "Done" means implemented in code and checked by build or runtime test. Items that need a dashboard or database step are marked.
 

@@ -1,4 +1,4 @@
--- GoCodar Platform Database Schema Definition
+﻿-- GoCodar Platform Database Schema Definition
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
@@ -245,25 +245,3 @@ ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE usage_periods ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cloudinary_assets ENABLE ROW LEVEL SECURITY;
-
-
--- ─────────────────────────────────────────────────────────────────────────────
--- Web push subscriptions (one row per browser/device endpoint).
--- Written and read only by server routes using SUPABASE_SECRET_KEY.
--- RLS is enabled with no policies, so the publishable key cannot read or write it.
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS push_subscriptions (
-  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_key      TEXT NOT NULL,            -- GitHub username for now; becomes auth.users.id after Supabase Auth
-  endpoint      TEXT NOT NULL UNIQUE,
-  p256dh        TEXT NOT NULL,
-  auth_secret   TEXT NOT NULL,
-  user_agent    TEXT,
-  failure_count INTEGER NOT NULL DEFAULT 0,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_key ON push_subscriptions (user_key);
-
-ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
