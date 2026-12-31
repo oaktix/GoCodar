@@ -1,9 +1,9 @@
-﻿'use client';
+'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { AiModelOption, PROVIDER_MODELS_MAP } from '@/lib/ai/models';
-import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { sanitizeModel } from '@/lib/ai/defaults';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { fetchProviderModels, validateProviderKey, fetchModelChecks, checkModels, ModelCheck } from '@/lib/ai/models-fetcher';
 import { UiError } from '@/lib/errors/ui-errors';
@@ -24,7 +24,7 @@ export function AiProviderSettingsPanel() {
 
   const [provider, setProvider] = useState(user?.aiProvider || 'openrouter');
   const [subProvider, setSubProvider] = useState<string>('all');
-  const [selectedModel, setSelectedModel] = useState(user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL);
+  const [selectedModel, setSelectedModel] = useState(sanitizeModel(provider, user?.aiModel));
   const [searchFilter, setSearchFilter] = useState('');
 
   const [liveModels, setLiveModels] = useState<AiModelOption[]>(() => PROVIDER_MODELS_MAP[provider] || []);
@@ -180,7 +180,7 @@ export function AiProviderSettingsPanel() {
           </div>
           <p className="text-xs text-white/50 mt-0.5">
             {isConnected
-              ? `Active: ${PROVIDER_LABELS[savedProvider] || savedProvider || 'OpenRouter'} · ${user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL}`
+              ? `Active: ${PROVIDER_LABELS[savedProvider] || savedProvider || 'OpenRouter'} · ${sanitizeModel(savedProvider, user?.aiModel)}`
               : 'Bring your own key. Agent runs use only your key. It is tested before it is saved.'}
           </p>
         </div>
@@ -350,7 +350,7 @@ export function AiProviderSettingsPanel() {
                   {filteredModels.map((m) => (
                     <option key={m.id} value={m.id} className="py-1 px-2">
                       {m.name} {m.contextWindow ? `[${m.contextWindow}]` : ''}
-                      {checks[m.id]?.status === 'ok' ? ' � works' : checks[m.id] ? ' � unavailable' : ''}
+                      {checks[m.id]?.status === 'ok' ? ' ? works' : checks[m.id] ? ' ? unavailable' : ''}
                     </option>
                   ))}
                 </select>

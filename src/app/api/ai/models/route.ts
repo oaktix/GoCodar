@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAIProviderAdapter } from '@/lib/ai/factory';
 import { AiModelOption, PROVIDER_MODELS_MAP } from '@/lib/ai/models';
+import { isRetiredModelSlug } from '@/lib/ai/defaults';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -66,6 +67,9 @@ export async function GET(req: NextRequest) {
         };
       });
     }
+
+    // Never offer a model the provider has retired, even if the live list still includes it.
+    models = models.filter((m) => !isRetiredModelSlug(m.id, provider));
 
     // Live list came back empty (or no key was given): use the static fallback and say so.
     let source: 'live' | 'static' = 'live';

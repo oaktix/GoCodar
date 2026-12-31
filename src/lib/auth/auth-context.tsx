@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { storeAiKey, clearAiKey } from '@/lib/security/key-store';
-import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { DEFAULT_CLIENT_OPENROUTER_MODEL, sanitizeModel } from '@/lib/ai/defaults';
 import { getBrowserSupabase, setAccessToken } from '@/lib/supabase/browser';
 
 export interface UserProfile {
@@ -72,7 +72,11 @@ function githubLoginOf(session: Session | null): string | undefined {
 function readPrefs(userId: string): Prefs {
   try {
     const raw = localStorage.getItem(PREFS_PREFIX + userId);
-    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) } : DEFAULT_PREFS;
+    if (!raw) return DEFAULT_PREFS;
+    const stored = { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) };
+    // A model saved before a provider retired it is replaced here, not sent to the provider.
+    if (stored.aiProvider) stored.aiModel = sanitizeModel(stored.aiProvider, stored.aiModel);
+    return stored;
   } catch {
     return DEFAULT_PREFS;
   }
@@ -174,21 +178,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const connectAiKey = (provider: string, apiKey: string, model?: string) => {
     if (apiKey) storeAiKey(apiKey);
-    updatePrefs({
-      aiKeyConnected: true,
-      aiProvider: provider,
-      aiModel:
-        model ||
-        (provider === 'anthropic'
-          ? 'claude-sonnet-5-6'
-          : provider === 'openai'
-          ? 'gpt-6.2-sol'
-          : provider === 'gemini'
-          ? 'gemini-3.8-flash'
-          : DEFAULT_CLIENT_OPENROUTER_MODEL),
-    });
+    updatePrefs({ aiKeyConnected: true, aiProvider: provider, aiModel: sanitizeModel(provider, model) });
   };
-
   const connectSupabase = (url: string, publishableKey: string) =>
     updatePrefs({ supabaseConnected: true, supabaseUrl: url, supabasePublishableKey: publishableKey });
 

@@ -5,7 +5,7 @@ import { gsap } from 'gsap';
 import { subscribeToPushNotifications, sendLocalNotification } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
-import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { DEFAULT_CLIENT_OPENROUTER_MODEL, sanitizeModel } from '@/lib/ai/defaults';
 import { MessageSkeleton } from '@/components/ui/SkeletonLoader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
@@ -92,7 +92,10 @@ export function ChatView() {
         const saved = localStorage.getItem('gocodar_chat_sessions_v1');
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            // Only sanitize when the session knows its provider; otherwise the active-session step decides.
+            return parsed.map((s: ChatSession) => (s.provider ? { ...s, model: sanitizeModel(s.provider, s.model) } : s));
+          }
         }
         // Backward-compatibility: migrate existing single-session messages
         const oldSaved = localStorage.getItem('gocodar_chat_messages');
@@ -134,8 +137,11 @@ export function ChatView() {
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
 
   // Active Session and derived messages
+  // Sessions remember the model they were started with. A retired model is replaced before it is used.
   const activeSession = useMemo(() => {
-    return sessions.find((s) => s.id === activeSessionId) || sessions[0] || createDefaultSession(user?.aiModel, user?.aiProvider);
+    const s = sessions.find((x) => x.id === activeSessionId) || sessions[0] || createDefaultSession(user?.aiModel, user?.aiProvider);
+    const provider = s.provider || user?.aiProvider || 'openrouter';
+    return { ...s, provider, model: sanitizeModel(provider, s.model || user?.aiModel) };
   }, [sessions, activeSessionId, user?.aiModel, user?.aiProvider]);
 
   const messages = activeSession.messages;
