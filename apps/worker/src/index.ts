@@ -110,14 +110,14 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  // Keep-alive target for cron-job.org. Deliberately tiny: a 2-byte body, no details.
   if (isGet && url.pathname === '/health') {
-    return send(res, 200, {
-      status: 'ok',
-      service: 'gocodar-worker',
-      // Render sets this to the deployed commit, so you can confirm the newest build is running.
-      commit: (process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7),
-      uptime_s: Math.round((Date.now() - STARTED_AT) / 1000),
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Length': 2,
+      'Cache-Control': 'no-store',
     });
+    return res.end('ok');
   }
 
   if (isGet && url.pathname === '/internal/status') {
@@ -126,6 +126,9 @@ const server = http.createServer(async (req, res) => {
     const dbState = await checkDatabase();
     return send(res, dbState === 'ok' ? 200 : 503, {
       status: dbState === 'ok' ? 'ok' : 'degraded',
+      service: 'gocodar-worker',
+      // Render sets this to the deployed commit, so you can confirm the newest build is running.
+      commit: (process.env.RENDER_GIT_COMMIT || 'unknown').slice(0, 7),
       db: dbState,
       problem: dbProblem ?? undefined,
       active_job: activeRunId ?? null,
