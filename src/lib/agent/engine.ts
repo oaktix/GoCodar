@@ -966,10 +966,16 @@ ${executionMode === 'plan'
             );
           }
 
+          // Anthropic rejects assistant prefill: the request must end with a user message.
+          // Only the outgoing copy changes; the stored thread keeps its own order.
+          const anthropicMessages =
+            turnMessages.length > 0 && turnMessages[turnMessages.length - 1].role === 'assistant'
+              ? [...turnMessages, { role: 'user', content: 'Continue with the next step.' }]
+              : turnMessages;
           const reqBody: Record<string, unknown> = {
             model: normalizedModel,
             system: sysContent,
-            messages: turnMessages,
+            messages: anthropicMessages,
             ...anthropicParams(normalizedModel),
           };
           if (useTools) {
