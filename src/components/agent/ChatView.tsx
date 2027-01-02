@@ -621,12 +621,9 @@ export function ChatView() {
       return;
     }
 
-    const writeIntent = /\b(create|write|implement|fix|add|modify|update|build|code|test the writing)\b/i.test(userPrompt);
-    let modeToUse = forceMode || executionMode;
-    if (!forceMode && executionMode === 'plan' && writeIntent) {
-      modeToUse = 'build';
-      setExecutionMode('build');
-    }
+    // Only an explicit action (approve / build / plan button) sets the intent here. Typed messages are
+    // classified by the agent (src/lib/agent/intent.ts), so a question is never turned into a build.
+    const modeToUse = forceMode || executionMode;
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -678,6 +675,7 @@ export function ChatView() {
         {
 messages: history,
           mode: modeToUse,
+          intent: forceMode,
           provider: activeSession.provider || user?.aiProvider || 'openrouter',
           model: activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
           apiKey: aiKey || '',

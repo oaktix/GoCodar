@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { encrypt } from '@/lib/security/encryption';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
+import { isIntent } from '@/lib/agent/intent';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -71,7 +72,10 @@ export async function POST(req: NextRequest) {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
   if (!lastUser.trim()) return badRequest('Send a message to start the agent.');
 
-  const payload = { messages, provider, model, mode, repo, branch, githubUsername: auth.githubUsername };
+  // Optional: set only when the user clicked an action (approve / build). Otherwise the worker classifies the message.
+  const intent = isIntent(body.intent) ? body.intent : undefined;
+
+  const payload = { messages, provider, model, mode, intent, repo, branch, githubUsername: auth.githubUsername };
   const payloadJson = JSON.stringify(payload);
   if (payloadJson.length > MAX_PAYLOAD_CHARS) return badRequest('This conversation is too long to send. Start a new one.');
 

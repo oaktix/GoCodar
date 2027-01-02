@@ -4,6 +4,7 @@ import path from 'path';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 import { runCommand } from '@/lib/sandbox/runner';
 import { openAiCompatParams, anthropicParams, fetchModel } from '@/lib/ai/request-params';
+import { classifyIntent, type Intent } from '@/lib/agent/intent';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
@@ -607,6 +608,8 @@ export interface AgentRunInput {
   branch?: string;
   githubToken?: string;
   mode?: string;
+  /** Set by the UI when the user clicked an action (approve, build). Otherwise the engine classifies the message. */
+  intent?: Intent;
   emit: (event: object) => void;
   signal?: AbortSignal;
 }
@@ -644,25 +647,11 @@ export async function runAgent(input: AgentRunInput): Promise<void> {
 
   const lastUserPrompt = [...(clientMessages || [])].reverse().find((m: any) => m.role === 'user')?.content || '';
 
-  // Auto-promote to build mode if the user prompt has explicit write intent:
-  // e.g. "write something", "create X", "test the writing", "modify", "implement"
-  const writeIntentPatterns = [
-    /\b(?:write|create|modify|add|build|implement|fix|code|delete|update|stage|commit)\b/i,
-    /test the writing/i,
-    /write something/i,
-  ];
-  const hasWriteIntent = writeIntentPatterns.some((pattern) => pattern.test(lastUserPrompt));
-  let executionMode: 'plan' | 'build' = mode === 'plan' ? 'plan' : 'build';
-  if (
-    mode === 'plan' &&
-    hasWriteIntent &&
-    (lastUserPrompt.toLowerCase().includes('write') ||
-      lastUserPrompt.toLowerCase().includes('create') ||
-      lastUserPrompt.toLowerCase().includes('implement') ||
-      lastUserPrompt.toLowerCase().includes('test the writing'))
-  ) {
-    executionMode = 'build';
-  }
+  // Only do what was asked. A question is answered with read-only tools and nothing else: no plan,
+  // no tasks, no writes. A plan request stays read-only. Only an explicit build request can write.
+  const intent: Intent = input.intent ?? classifyIntent(lastUserPrompt);
+  const answerOnly = intent === 'question';
+  const executionMode: 'plan' | 'build' = intent === 'build' ? 'build' : 'plan';
 
   const normalizedModel = resolveModel(provider, model);
   const isOpenAiCompat = isOpenAICompatible(provider);
@@ -773,7 +762,15 @@ Rules:
   DONE: <Implementation plan or accomplishment summary>
 - Never write code, never describe a plan at length outside of DONE, never output anything except the single prefixed line.`;
 
-        const workerSystem = `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
+        // Question mode: a single read-only agent answers the question. No orchestrator, no tasks, no plan.
+        const answerSystem = `You are GoCodar's assistant for this project. Answer the user's question directly and completely.
+Read repository files with the read tools only when the answer needs them. Do NOT plan, do NOT propose changes, do NOT create tasks, and do NOT write, create, or commit anything. If the question does not need the repository, answer from general knowledge.
+
+${contextBlock}
+USER QUESTION:
+${lastUserPrompt}`;
+
+        const workerSystem = answerOnly ? answerSystem : `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
 
 ${specialist.instructions}
 
@@ -838,7 +835,7 @@ ${executionMode === 'plan'
 
         const MAX_ROUNDS = 18;
         let turn = 0;
-        let role: 'orchestrator' | 'worker' = 'orchestrator';
+        let role: 'orchestrator' | 'worker' = answerOnly ? 'worker' : 'orchestrator';
         let taskSet: string[] = [];
         let pendingTasks: string[] = [];
         let preloadedPlanTasks: string[] = [];
@@ -1380,6 +1377,22 @@ ${executionMode === 'plan'
             break;
           }
           if (isWorker) emptyReplies = 0;
+
+          if (isWorker && answerOnly) {
+            // The answer is the result. Nothing is planned, assigned, or written.
+            history.push({ role: 'assistant', content: finalContent });
+            await finalizeDone(finalContent);
+            const firstLine = finalContent.split('\n').find((l) => l.trim())?.trim() || 'Answer ready';
+            await updateRunLog(runLogId, {
+              status: 'completed',
+              completion_summary: finalContent.slice(0, 4000),
+              files_written: 0,
+              rounds: turn,
+              agent_branch: activeBranch,
+            });
+            await notifyRun('run_completed', 'Answer ready', firstLine);
+            break;
+          }
 
           if (isWorker) {
             // Auto-stage any fenced code blocks the worker emitted (build mode only),
