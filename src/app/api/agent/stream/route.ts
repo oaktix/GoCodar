@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { encrypt } from '@/lib/security/encryption';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
-import { isIntent } from '@/lib/agent/intent';
+import { parsePlanInput } from '@/lib/agent/plan';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,7 +57,6 @@ export async function POST(req: NextRequest) {
   const branch = safeBranch(body.branch ?? 'main');
   if (!branch) return badRequest('Branch name is not valid.');
 
-  const mode = body.mode === 'plan' ? 'plan' : 'build';
   const githubToken = typeof body.githubToken === 'string' && body.githubToken.length <= 400 ? body.githubToken : undefined;
   const model = typeof body.model === 'string' ? body.model.slice(0, 200) : undefined;
 
@@ -72,10 +71,13 @@ export async function POST(req: NextRequest) {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
   if (!lastUser.trim()) return badRequest('Send a message to start the agent.');
 
-  // Optional: set only when the user clicked an action (approve / build). Otherwise the worker classifies the message.
-  const intent = isIntent(body.intent) ? body.intent : undefined;
+  // Sent only when the user approved a plan. It is the only thing that lets the agent write.
+  const approvedPlan = body.approvedPlan === undefined || body.approvedPlan === null ? undefined : parsePlanInput(body.approvedPlan);
+  if (body.approvedPlan !== undefined && body.approvedPlan !== null && !approvedPlan) {
+    return badRequest('The approved plan is not valid.');
+  }
 
-  const payload = { messages, provider, model, mode, intent, repo, branch, githubUsername: auth.githubUsername };
+  const payload = { messages, provider, model, approvedPlan, repo, branch, githubUsername: auth.githubUsername };
   const payloadJson = JSON.stringify(payload);
   if (payloadJson.length > MAX_PAYLOAD_CHARS) return badRequest('This conversation is too long to send. Start a new one.');
 
@@ -97,7 +99,8 @@ export async function POST(req: NextRequest) {
       user_id: auth.id,
       provider,
       model: model ?? null,
-      mode,
+      // Legacy column, kept so older run history still reads. 'build' = the run executes an approved plan.
+      mode: approvedPlan ? 'build' : 'plan',
       repo: repo ?? null,
       base_branch: branch,
       request_text: lastUser.slice(0, 4000),

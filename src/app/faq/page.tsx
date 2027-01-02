@@ -30,27 +30,33 @@ export default function FAQPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-black text-[#f5f5f7] pt-28 pb-20 px-6 max-w-[980px] mx-auto bg-grid-texture animate-fade-in-up">
-      <Link href="/" className="text-xs text-[#2997ff] hover:underline mb-6 inline-block font-medium">
-        ← Back to Overview
-      </Link>
+    <div className="min-h-screen bg-canvas text-ink font-sans animate-fade-in-up">
+      <section className="bg-canvas pt-28 pb-20 md:pb-24 px-6">
+        <div className="max-w-[980px] mx-auto">
+          <Link href="/" className="text-sm text-action hover:underline mb-6 inline-block font-normal">
+            ← Back to Overview
+          </Link>
 
-      <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight text-white mb-6">
-        Beginner Guide & Frequently Asked Questions
-      </h1>
+          <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight text-ink mb-6">
+            Beginner Guide & Frequently Asked Questions
+          </h1>
 
-      <p className="text-lg text-[#86868b] leading-relaxed mb-12 text-pretty">
-        Everything you need to know about starting your software development journey with GoCodar.
-      </p>
+          <p className="text-lg text-ink-soft leading-relaxed text-pretty">
+            Everything you need to know about starting your software development journey with GoCodar.
+          </p>
+        </div>
+      </section>
 
-      <div className="divide-y divide-white/10">
-        {faqs.map((f, i) => (
-          <div key={i} className="py-8">
-            <h2 className="text-xl font-semibold text-white mb-3">{f.q}</h2>
-            <p className="text-[#86868b] leading-relaxed text-sm">{f.a}</p>
-          </div>
-        ))}
-      </div>
+      <section className="bg-parchment py-20 md:py-24 px-6">
+        <div className="max-w-[980px] mx-auto bg-card border border-hairline rounded-lg px-6 divide-y divide-hairline">
+          {faqs.map((f, i) => (
+            <div key={i} className="py-8">
+              <h2 className="text-xl font-semibold text-ink mb-3">{f.q}</h2>
+              <p className="text-ink-soft leading-relaxed text-sm">{f.a}</p>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

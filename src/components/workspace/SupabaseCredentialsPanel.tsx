@@ -54,18 +54,18 @@ export function SupabaseCredentialsPanel() {
     setTimeout(() => setIsSaved(false), 2000);
   };
   return (
-    <div className="p-6 rounded-3xl bg-[#1c1c1e] border border-white/10 text-white font-sans space-y-6">
+    <div className="p-6 rounded-lg bg-card border border-hairline text-ink font-sans space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between pb-4 border-b border-white/10">
+      <div className="flex items-center justify-between pb-4 border-b border-hairline">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-[#2997ff]/10 border border-[#2997ff]/20 text-[#2997ff]">
+          <div className="p-2.5 rounded-sm bg-action/10 text-action">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s-8-1.79-8-4" />
             </svg>
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Custom Supabase Database Project</h3>
-            <p className="text-xs text-white/60">
+            <h3 className="text-sm font-semibold text-ink">Custom Supabase Database Project</h3>
+            <p className="text-xs text-ink-muted">
               Connect your database credentials (BYOK)
             </p>
           </div>
@@ -73,32 +73,30 @@ export function SupabaseCredentialsPanel() {
 
         <span
           className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
-            user?.supabaseConnected
-              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-              : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+            user?.supabaseConnected ? 'bg-success/10 text-success' : 'bg-action/10 text-action'
           }`}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${user?.supabaseConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-          {user?.supabaseConnected ? 'Connected' : 'Not Configured'}
+          <span className={`w-1.5 h-1.5 rounded-full ${user?.supabaseConnected ? 'bg-success' : 'bg-action'}`} />
+          {user?.supabaseConnected ? 'Connected' : 'Not configured'}
         </span>
       </div>
 
       {/* Form Fields */}
       <form onSubmit={handleSave} className="space-y-4">
         <div>
-          <label className="block text-xs font-medium text-white/70 mb-1.5">Supabase Project URL</label>
+          <label className="block text-xs font-semibold text-ink-soft mb-1.5">Supabase Project URL</label>
           <input
             type="url"
             required
             value={projectUrl}
             onChange={(e) => setProjectUrl(e.target.value)}
             placeholder="https://your-project-id.supabase.co"
-            className="w-full px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#2997ff] transition font-mono"
+            className="w-full px-4 py-2.5 rounded-sm bg-parchment border border-hairline text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-action transition font-mono"
           />
         </div>
 
         <div>
-          <label htmlFor="sb-pub" className="block text-xs font-medium text-white/70 mb-1.5">Publishable key</label>
+          <label htmlFor="sb-pub" className="block text-xs font-semibold text-ink-soft mb-1.5">Publishable key</label>
           <input
             id="sb-pub"
             type="password"
@@ -112,13 +110,13 @@ export function SupabaseCredentialsPanel() {
             }}
             placeholder="sb_publishable_..."
             aria-describedby="sb-pub-help"
-            className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] transition font-mono"
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-sm bg-parchment border border-hairline text-xs text-ink placeholder:text-ink-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-action transition font-mono"
           />
-          <p id="sb-pub-help" className="text-[10px] text-white/45 mt-1">
+          <p id="sb-pub-help" className="text-xs text-ink-muted mt-1">
             Safe to store on this device. Never paste a secret key (sb_secret_...) here.
           </p>
           {keyError && (
-            <p role="alert" className="text-[11px] text-rose-400 mt-1.5">
+            <p role="alert" className="text-xs text-danger mt-1.5">
               {keyError}
             </p>
           )}
@@ -126,10 +124,10 @@ export function SupabaseCredentialsPanel() {
         {/* Test Connection Output Feedback */}
         {testResult && (
           <div
-            className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+            className={`p-3 rounded-sm border text-xs flex items-center gap-2 ${
               testResult.success
-                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-                : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+                ? 'bg-success/10 border-success/30 text-success'
+                : 'bg-danger/10 border-danger/30 text-danger'
             }`}
           >
             <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -149,19 +147,19 @@ export function SupabaseCredentialsPanel() {
             type="button"
             onClick={handleTestConnection}
             disabled={isTesting}
-            className="flex-1 py-2.5 px-4 rounded-2xl font-semibold bg-white/5 hover:bg-white/10 border border-white/10 text-white transition text-xs flex items-center justify-center gap-2"
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-full border border-action text-action bg-transparent px-[22px] py-[11px] font-normal text-xs disabled:opacity-50"
           >
             <svg className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
-            {isTesting ? 'Testing...' : 'Test Connection'}
+            {isTesting ? 'Testing...' : 'Test connection'}
           </button>
 
           <button
             type="submit"
-            className="flex-1 py-2.5 px-4 rounded-2xl font-semibold bg-[#2997ff] hover:bg-[#0077ed] text-white transition text-xs shadow-md"
+            className="flex-1 inline-flex items-center justify-center rounded-full bg-action text-on-action px-[22px] py-[11px] font-normal text-xs hover:bg-action-focus transition"
           >
-            {isSaved ? 'Saved!' : 'Save Credentials'}
+            {isSaved ? 'Saved!' : 'Save credentials'}
           </button>
         </div>
       </form>

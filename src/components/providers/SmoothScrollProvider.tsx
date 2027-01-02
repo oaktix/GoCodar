@@ -1,12 +1,18 @@
 'use client';
 
-import React, { useEffect, useRef, ReactNode } from 'react';
+import React, { useEffect, ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import Lenis from 'lenis';
 
+/** Marketing and landing routes get Lenis. The working app keeps native scrolling for its panels. */
+const SMOOTH_ROUTES = new Set(['/', '/overview', '/features', '/pricing', '/how-it-works', '/faq', '/privacy', '/terms']);
+
 export function SmoothScrollProvider({ children }: { children: ReactNode }) {
-  const lenisRef = useRef<Lenis | null>(null);
+  const pathname = usePathname();
 
   useEffect(() => {
+    if (!SMOOTH_ROUTES.has(pathname)) return;
+
     // Smooth scrolling is for fine-pointer (mouse/trackpad) desktops only. Touch devices keep native
     // scrolling, which is smoother there and avoids a per-frame loop on phones. Reduced motion opts out.
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -23,8 +29,6 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
       touchMultiplier: 1.2,
     });
 
-    lenisRef.current = lenis;
-
     let rafId: number;
     function raf(time: number) {
       lenis.raf(time);
@@ -35,9 +39,8 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelAnimationFrame(rafId);
       lenis.destroy();
-      lenisRef.current = null;
     };
-  }, []);
+  }, [pathname]);
 
   return <>{children}</>;
 }

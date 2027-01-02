@@ -49,34 +49,34 @@ function parsePatch(patch: string): ParsedLine[] {
 
 function DiffViewer({ diffs }: { diffs: FileDiff[] }) {
   return (
-    <div className="space-y-0 divide-y divide-white/5">
+    <div className="space-y-0 divide-y divide-hairline">
       {diffs.map((file, fi) => (
         <div key={fi}>
-          <div className="px-3 py-1.5 bg-[#1a1d2a] flex items-center gap-2 text-[10px] font-mono">
-            <span className="text-white/40 truncate flex-1">{file.filename}</span>
-            <span className="text-emerald-400 shrink-0">+{file.additions}</span>
-            <span className="text-rose-400 shrink-0">-{file.deletions}</span>
+          <div className="px-3 py-1.5 bg-parchment flex items-center gap-2 text-xs font-mono">
+            <span className="text-ink-muted truncate flex-1">{file.filename}</span>
+            <span className="text-success shrink-0">+{file.additions}</span>
+            <span className="text-danger shrink-0">-{file.deletions}</span>
           </div>
           {file.patch ? (
             <div className="overflow-x-auto max-h-56 overflow-y-auto">
-              <table className="w-full text-[10px] font-mono border-collapse">
+              <table className="w-full text-xs font-mono border-collapse">
                 <tbody>
                   {parsePatch(file.patch).map((line, li) => (
                     <tr
                       key={li}
                       className={`animate-row-in ${
                         line.type === 'add'
-                          ? 'bg-emerald-500/10 text-emerald-300'
+                          ? 'bg-success/10 text-success'
                           : line.type === 'del'
-                          ? 'bg-rose-500/10 text-rose-300'
+                          ? 'bg-danger/10 text-danger'
                           : line.type === 'header'
-                          ? 'bg-blue-500/10 text-blue-400'
+                          ? 'bg-action/10 text-action'
                           : line.type === 'no-newline'
-                          ? 'text-white/25'
-                          : 'text-white/50'
+                          ? 'text-ink-muted'
+                          : 'text-ink-soft'
                       }`}
                     >
-                      <td className="w-5 pl-3 select-none text-white/20 text-right pr-2">
+                      <td className="w-5 pl-3 select-none text-ink-muted text-right pr-2">
                         {line.type === 'add' ? '+' : line.type === 'del' ? '-' : line.type === 'header' ? '~' : ' '}
                       </td>
                       <td className="pr-4 py-0.5 whitespace-pre">{line.text}</td>
@@ -86,7 +86,7 @@ function DiffViewer({ diffs }: { diffs: FileDiff[] }) {
               </table>
             </div>
           ) : (
-            <div className="px-3 py-3 text-[10px] text-white/30 italic">Binary or empty patch</div>
+            <div className="px-3 py-3 text-xs text-ink-muted">Binary or empty patch</div>
           )}
         </div>
       ))}
@@ -206,25 +206,25 @@ setActivities((prev) => [{
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#0c0c0e] text-white font-sans overflow-hidden">
+    <div className="flex flex-col h-full bg-card text-ink font-sans overflow-hidden">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-white/10 space-y-2">
+      <div className="px-4 py-3 border-b border-hairline space-y-2">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-white/5 border border-white/10">
-              <svg className="w-4 h-4 text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <div className="p-2 rounded-sm bg-parchment">
+              <svg className="w-4 h-4 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
               </svg>
             </div>
             <div>
-              <h3 className="text-sm font-bold tracking-tight">Source Control</h3>
-              <p className="text-[10px] text-white/40 font-mono truncate max-w-[160px]">
+              <h3 className="text-sm font-semibold">Source control</h3>
+              <p className="text-xs text-ink-muted font-mono truncate max-w-[160px]">
                 {user?.selectedRepo || 'No repository linked'}
               </p>
             </div>
           </div>
           {isAgentActive && (
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[11px] font-semibold animate-border-pulse">
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-action/10 text-action text-xs font-semibold">
               <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
@@ -232,19 +232,19 @@ setActivities((prev) => [{
             </div>
           )}
         </div>
-        <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10 text-[11px]">
+        <div className="flex items-center gap-1 bg-parchment p-1 rounded-full text-xs">
           {(['live', 'commits', 'status'] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`flex-1 py-1.5 rounded-lg font-semibold transition ${
+              className={`flex-1 py-1.5 rounded-full font-semibold transition ${
                 activeTab === tab
-                  ? 'bg-[#2997ff]/20 text-[#2997ff] border border-[#2997ff]/30'
-                  : 'text-white/50 hover:text-white'
+                  ? 'bg-card text-action'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
               {tab === 'live'
-                ? `Live Diff${activities.length > 0 ? ` (${activities.length})` : ''}`
+                ? `Live diff${activities.length > 0 ? ` (${activities.length})` : ''}`
                 : tab === 'commits'
                 ? `Commits${commits.length > 0 ? ` (${commits.length})` : ''}`
                 : 'Status'}
@@ -255,9 +255,9 @@ setActivities((prev) => [{
 
       {/* Scanning progress bar */}
       {isAgentActive && (
-        <div className="relative h-px bg-white/5 overflow-hidden">
+        <div className="relative h-px bg-hairline overflow-hidden">
           <div
-            className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#2997ff] via-emerald-400 to-[#2997ff]"
+            className="absolute inset-y-0 left-0 bg-action"
             style={{ width: `${scanProgress}%`, transition: 'width 50ms linear' }}
           />
         </div>
@@ -269,99 +269,93 @@ setActivities((prev) => [{
         {activeTab === 'live' && (
           <div className="p-4 space-y-3">
             {isAgentActive && (
-              <div className="rounded-2xl bg-[#0f1f12] border border-emerald-500/20 animate-border-pulse overflow-hidden">
+              <div className="rounded-lg bg-parchment border border-hairline overflow-hidden">
                 <div className="px-4 py-3 flex items-center gap-3">
-                  <div className="relative shrink-0">
-                    <div className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <div className="absolute inset-0 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                  </div>
+                  <div className="w-2 h-2 rounded-full bg-action shrink-0" />
                   <div>
-                    <p className="text-emerald-400 text-xs font-semibold">Agent is actively writing to your repository</p>
+                    <p className="text-action text-xs font-semibold">Agent is actively writing to your repository</p>
                     {agentTool && (
-                      <p className="text-[10px] text-white/40 font-mono mt-0.5">
-                        Current: <span className="text-blue-400">{agentTool}</span>
+                      <p className="text-xs text-ink-muted font-mono mt-0.5">
+                        Current: <span className="text-action">{agentTool}</span>
                       </p>
                     )}
                   </div>
-                </div>
-                <div className="h-px bg-white/5 relative overflow-hidden">
-                  <div className="absolute inset-y-0 w-2/5 bg-gradient-to-r from-transparent via-emerald-400/60 to-transparent animate-scan-bar" />
                 </div>
               </div>
             )}
 
             {activities.length === 0 && (
               <div className="py-16 text-center space-y-3">
-                <div className="text-4xl opacity-15 font-mono">{'</>'}</div>
-                <p className="text-xs text-white/35 font-medium">No file changes yet</p>
-                <p className="text-[10px] text-white/20 leading-relaxed max-w-48 mx-auto">
+                <div className="text-4xl text-ink-muted font-mono">{'</>'}</div>
+                <p className="text-xs text-ink-muted">No file changes yet</p>
+                <p className="text-xs text-ink-muted leading-relaxed max-w-48 mx-auto">
                   Ask the agent to build something — live diffs appear here as each file is committed.
                 </p>
               </div>
             )}
 
             {activities.map((act) => (
-              <div key={act.id} className="rounded-2xl bg-[#131316] border border-white/10 overflow-hidden animate-row-in">
+              <div key={act.id} className="rounded-lg bg-card border border-hairline overflow-hidden animate-row-in">
                 <button
-                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-white/5 transition text-left"
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-parchment transition text-left"
                   onClick={() => setExpandedId(expandedId === act.id ? null : act.id)}
                 >
                   <div className="shrink-0">
                     {act.status === 'loading' && (
-                      <svg className="w-3.5 h-3.5 animate-spin text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <svg className="w-3.5 h-3.5 animate-spin text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                       </svg>
                     )}
                     {act.status === 'done' && (
-                      <svg className="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <svg className="w-3.5 h-3.5 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                       </svg>
                     )}
                     {act.status === 'pending' && (
-                      <div className="w-3.5 h-3.5 rounded-full border-2 border-white/20" />
+                      <div className="w-3.5 h-3.5 rounded-full border-2 border-hairline" />
                     )}
                     {act.status === 'error' && (
-                      <svg className="w-3.5 h-3.5 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <svg className="w-3.5 h-3.5 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                       </svg>
                     )}
                   </div>
-                  <span className="flex-1 font-mono text-[11px] text-white/80 truncate">{act.path}</span>
+                  <span className="flex-1 font-mono text-xs text-ink truncate">{act.path}</span>
                   <div className="flex items-center gap-2 shrink-0">
                     {act.diffs && act.diffs.length > 0 && (
                       <>
-                        <span className="text-[10px] text-emerald-400 font-mono">+{act.diffs.reduce((s, f) => s + f.additions, 0)}</span>
-                        <span className="text-[10px] text-rose-400 font-mono">-{act.diffs.reduce((s, f) => s + f.deletions, 0)}</span>
+                        <span className="text-xs text-success font-mono">+{act.diffs.reduce((s, f) => s + f.additions, 0)}</span>
+                        <span className="text-xs text-danger font-mono">-{act.diffs.reduce((s, f) => s + f.deletions, 0)}</span>
                       </>
                     )}
                     {act.sha && (
-                      <span className="text-[10px] font-mono text-white/25 hidden sm:block">{act.sha.slice(0, 7)}</span>
+                      <span className="text-xs font-mono text-ink-muted hidden sm:block">{act.sha.slice(0, 7)}</span>
                     )}
-                    <svg className={`w-3 h-3 text-white/30 transition-transform ${expandedId === act.id ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className={`w-3 h-3 text-ink-muted transition-transform ${expandedId === act.id ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                     </svg>
                   </div>
                 </button>
 
                 {expandedId === act.id && (
-                  <div className="border-t border-white/5">
+                  <div className="border-t border-hairline">
                     {act.status === 'loading' && (
                       <div className="px-4 py-5 text-center space-y-2">
-                        <svg className="w-4 h-4 animate-spin mx-auto text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className="w-4 h-4 animate-spin mx-auto text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                         </svg>
-                        <p className="text-[10px] text-white/30 font-mono">Fetching diff from GitHub...</p>
+                        <p className="text-xs text-ink-muted font-mono">Fetching diff from GitHub...</p>
                       </div>
                     )}
                     {act.status === 'done' && act.diffs && act.diffs.length > 0 && <DiffViewer diffs={act.diffs} />}
                     {act.status === 'done' && (!act.diffs || act.diffs.length === 0) && (
-                      <div className="px-4 py-4 text-[10px] text-white/30 text-center">File committed — no patch available.</div>
+                      <div className="px-4 py-4 text-xs text-ink-muted text-center">File committed — no patch available.</div>
                     )}
                     {act.status === 'error' && (
-                      <div className="px-4 py-4 text-[10px] text-rose-400/70 text-center">Could not fetch diff from GitHub.</div>
+                      <div className="px-4 py-4 text-xs text-danger text-center">Could not fetch diff from GitHub.</div>
                     )}
                     {act.status === 'pending' && (
-                      <div className="px-4 py-4 text-[10px] text-white/30 text-center">No commit SHA — diff unavailable.</div>
+                      <div className="px-4 py-4 text-xs text-ink-muted text-center">No commit SHA — diff unavailable.</div>
                     )}
                   </div>
                 )}
@@ -376,17 +370,17 @@ setActivities((prev) => [{
           <div className="p-4 space-y-2.5">
             {commits.length > 0 ? (
               commits.map((c) => (
-                <div key={c.hash} className="p-3.5 rounded-2xl bg-[#131316] border border-white/10 text-xs space-y-1.5 hover:bg-white/5 transition">
+                <div key={c.hash} className="p-3.5 rounded-lg bg-card border border-hairline text-xs space-y-1.5 hover:bg-parchment transition">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-[#2997ff] text-[11px]">{c.hash}</span>
-                    <span className="text-[10px] text-white/30">{c.date}</span>
+                    <span className="font-mono font-semibold text-action text-xs">{c.hash}</span>
+                    <span className="text-xs text-ink-muted">{c.date}</span>
                   </div>
-                  <p className="text-white/85 font-medium leading-snug">{c.message}</p>
-                  <p className="text-[10px] text-white/35">by {c.author}</p>
+                  <p className="text-ink font-normal leading-snug">{c.message}</p>
+                  <p className="text-xs text-ink-muted">by {c.author}</p>
                 </div>
               ))
             ) : (
-              <div className="py-12 text-center text-xs text-white/30 border border-dashed border-white/10 rounded-2xl">
+              <div className="py-12 text-center text-xs text-ink-muted border border-dashed border-hairline rounded-lg">
                 No commit history. Link a repository to see commits.
               </div>
             )}
@@ -396,21 +390,21 @@ setActivities((prev) => [{
         {/* STATUS TAB */}
         {activeTab === 'status' && (
           <div className="p-4 space-y-4">
-            <div className="p-4 rounded-2xl bg-[#131316] border border-white/10 space-y-3">
+            <div className="p-4 rounded-lg bg-card border border-hairline space-y-3">
               {[
-                { label: 'Repository', value: user?.selectedRepo || 'None', color: 'text-[#2997ff]' },
-                { label: 'Branch', value: user?.selectedBranch || 'main', color: 'text-emerald-400' },
-                { label: 'GitHub', value: user?.githubConnected ? `@${user.githubUsername}` : 'Not connected', color: user?.githubConnected ? 'text-emerald-400' : 'text-white/30' },
-                { label: 'Supabase', value: user?.supabaseConnected ? 'Connected (Live)' : 'Default Cloud', color: user?.supabaseConnected ? 'text-emerald-400' : 'text-white/30' },
+                { label: 'Repository', value: user?.selectedRepo || 'None', color: 'text-action' },
+                { label: 'Branch', value: user?.selectedBranch || 'main', color: 'text-ink' },
+                { label: 'GitHub', value: user?.githubConnected ? `@${user.githubUsername}` : 'Not connected', color: user?.githubConnected ? 'text-success' : 'text-ink-muted' },
+                { label: 'Supabase', value: user?.supabaseConnected ? 'Connected (Live)' : 'Default Cloud', color: user?.supabaseConnected ? 'text-success' : 'text-ink-muted' },
               ].map((item, i) => (
-                <div key={i} className={`flex items-center justify-between ${i > 0 ? 'border-t border-white/5 pt-3' : ''}`}>
-                  <span className="text-xs text-white/45 font-medium">{item.label}</span>
-                  <span className={`text-xs font-mono font-bold ${item.color}`}>{item.value}</span>
+                <div key={i} className={`flex items-center justify-between ${i > 0 ? 'border-t border-hairline pt-3' : ''}`}>
+                  <span className="text-xs text-ink-muted">{item.label}</span>
+                  <span className={`text-xs font-mono font-semibold ${item.color}`}>{item.value}</span>
                 </div>
               ))}
             </div>
             {syncStatus && (
-              <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center gap-2">
+              <div className="p-3 rounded-sm bg-success/10 text-success text-xs flex items-center gap-2">
                 <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
@@ -422,11 +416,11 @@ setActivities((prev) => [{
       </div>
 
       {/* Footer */}
-      <div className="p-4 border-t border-white/10 bg-black/40">
+      <div className="p-4 border-t border-hairline bg-card">
         <button
           onClick={handleSync}
           disabled={isSyncing}
-          className="w-full py-2.5 px-4 rounded-2xl font-bold bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-50 text-white transition text-xs shadow-lg flex items-center justify-center gap-2"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-action hover:bg-action-focus disabled:opacity-50 text-on-action px-[22px] py-[11px] font-normal text-xs transition"
         >
           <svg className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />

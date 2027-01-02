@@ -5,7 +5,6 @@ import { useAuth } from '@/lib/auth/auth-context';
 import { FileListSkeleton, DiffSkeleton } from '@/components/ui/SkeletonLoader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
-import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 
 interface CompareFile {
   filename: string;
@@ -28,18 +27,24 @@ interface RunInfo {
 
 type Phase = 'idle' | 'loading' | 'ready';
 
+const CHIP = 'rounded-full text-xs px-2.5 py-0.5 font-semibold';
+const PRIMARY_BUTTON =
+  'inline-flex items-center justify-center rounded-full bg-action text-on-action px-[22px] py-[11px] font-normal';
+const GHOST_BUTTON =
+  'inline-flex items-center justify-center rounded-full border border-action text-action bg-transparent px-[22px] py-[11px] font-normal';
+
 function verificationLabel(v: string | null): { text: string; cls: string } {
   switch (v) {
     case 'passed':
-      return { text: 'BUILD VERIFIED', cls: 'text-[#c8f6f9]' };
+      return { text: 'Build verified', cls: 'text-success' };
     case 'queued':
-      return { text: 'VERIFICATION RUNNING...', cls: 'text-[#ef2cc1] animate-pulse' };
+      return { text: 'Verification running...', cls: 'text-action animate-pulse' };
     case 'skipped':
-      return { text: 'NO BUILD STEP', cls: 'text-white/40' };
+      return { text: 'No build step', cls: 'text-ink-muted' };
     case null:
       return { text: '', cls: '' };
     default:
-      return { text: `VERIFICATION FAILED (${v})`, cls: 'text-red-400' };
+      return { text: `Verification failed (${v})`, cls: 'text-danger' };
   }
 }
 
@@ -119,7 +124,7 @@ export function ChangesReviewPanel() {
       if (res.ok && json.data?.merged) {
         setBanner({ kind: 'success', text: json.data.message });
       } else if (res.status === 409) {
-        setBanner({ kind: 'conflict', text: 'REPOSITORY CHANGED - the remote branch changed since this task started. Review changes, rebase, or restart the task.' });
+        setBanner({ kind: 'conflict', text: 'Repository changed - the remote branch changed since this task started. Review changes, rebase, or restart the task.' });
       } else {
         setBanner({ kind: 'error', text: json.error?.message || 'Merge failed.' });
       }
@@ -157,33 +162,33 @@ export function ChangesReviewPanel() {
   const vLabel = verificationLabel(run?.verification_status ?? null);
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 bg-[#010120] text-white min-h-full">
+    <div className="p-4 sm:p-6 space-y-4 bg-canvas text-ink min-h-full">
       {/* Header bar */}
-      <div className="flex items-center justify-between pb-3 border-b border-white/10">
+      <div className="flex items-center justify-between pb-3 border-b border-hairline">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold tracking-tight text-white uppercase font-mono">
-              BRANCH CHANGES
+            <h2 className="text-sm font-semibold tracking-tight text-ink">
+              Branch changes
             </h2>
-            <ShimmerBadge text="GIT REVIEW" variant="neutral" />
+            <span className={`${CHIP} text-ink-soft bg-parchment`}>Git review</span>
           </div>
-          <p className="text-[11px] text-white/50 mt-0.5">
+          <p className="text-xs text-ink-muted mt-0.5">
             Compare agent workspace changes against target branch
           </p>
         </div>
         <button
           onClick={load}
           disabled={busy}
-          className="px-3 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-mono uppercase tracking-wider text-white/70 hover:text-white transition disabled:opacity-40"
+          className="px-3 py-1.5 rounded-full bg-parchment text-xs text-ink transition disabled:opacity-40"
         >
-          {busy ? 'SYNCING...' : 'REFRESH'}
+          {busy ? 'Syncing...' : 'Refresh'}
         </button>
       </div>
 
       {/* Error / Conflict / Success alert banner */}
       {banner && banner.kind === 'error' && (
         <ErrorState
-          title="Review Operation Error"
+          title="Review operation error"
           message={banner.text}
           onRetry={load}
           onDismiss={() => setBanner(null)}
@@ -192,10 +197,10 @@ export function ChangesReviewPanel() {
 
       {banner && banner.kind !== 'error' && (
         <div
-          className={`px-4 py-3 rounded border text-xs font-mono uppercase tracking-wider leading-relaxed ${
+          className={`px-4 py-3 rounded-sm border text-xs leading-relaxed ${
             banner.kind === 'success'
-              ? 'border-[#c8f6f9]/30 bg-[#070724] text-[#c8f6f9]'
-              : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+              ? 'border-success/30 bg-success/10 text-success'
+              : 'border-action/30 bg-action/10 text-action'
           }`}
         >
           {banner.text}
@@ -214,10 +219,10 @@ export function ChangesReviewPanel() {
       {!busy && (!run || !run.agent_branch || files.length === 0) && (
         <div className="py-6">
           <EmptyState
-            eyebrow="WORKING TREE CLEAN"
-            title="No Pending Agent Changes"
+            eyebrow="Working tree clean"
+            title="No pending agent changes"
             description="When an agent executes a build task on its isolated branch, modified files and diffs will appear here for review."
-            actionLabel="START NEW TASK"
+            actionLabel="Start new task"
             onAction={() => {
               window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'chat' } }));
             }}
@@ -228,51 +233,51 @@ export function ChangesReviewPanel() {
       {/* Ready state with modified files list & unified diff view */}
       {!busy && run?.agent_branch && files.length > 0 && (
         <>
-          <div className="rounded bg-[#070724] border border-white/10 p-4 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-white/60 truncate mr-2" title={run.agent_branch}>
-                BRANCH: <span className="text-white font-semibold">{run.agent_branch}</span>
+          <div className="rounded-lg bg-card border border-hairline p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-ink-muted truncate mr-2" title={run.agent_branch}>
+                Branch: <span className="text-ink font-semibold font-mono">{run.agent_branch}</span>
               </span>
               {vLabel.text && (
-                <span className={`font-semibold shrink-0 uppercase tracking-wider text-[10px] ${vLabel.cls}`}>
+                <span className={`font-semibold shrink-0 text-xs ${vLabel.cls}`}>
                   {vLabel.text}
                 </span>
               )}
             </div>
             {summary && (
-              <div className="text-xs font-mono text-white/70 flex items-center gap-3">
+              <div className="text-xs text-ink-soft flex items-center gap-3">
                 <span>
-                  <strong className="text-white">{summary.filesChanged}</strong> files modified
+                  <strong className="text-ink">{summary.filesChanged}</strong> files modified
                 </span>
-                <span className="text-[#c8f6f9]">+{summary.additions}</span>
-                <span className="text-rose-400">-{summary.deletions}</span>
+                <span className="text-action">+{summary.additions}</span>
+                <span className="text-ink-muted">-{summary.deletions}</span>
               </div>
             )}
           </div>
 
           <div className="space-y-2">
             {files.map((f) => (
-              <div key={f.filename} className="rounded bg-[#070724] border border-white/10 overflow-hidden">
+              <div key={f.filename} className="rounded-lg bg-card border border-hairline overflow-hidden">
                 <button
                   onClick={() => setExpanded(expanded === f.filename ? null : f.filename)}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-white/[0.04] transition"
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-parchment transition"
                 >
-                  <span className="text-xs font-mono text-white/90 truncate">{f.filename}</span>
+                  <span className="text-xs font-mono text-ink truncate">{f.filename}</span>
                   <span className="shrink-0 text-xs font-mono">
-                    <span className="text-[#c8f6f9]">+{f.additions}</span>{' '}
-                    <span className="text-rose-400">-{f.deletions}</span>
+                    <span className="text-action">+{f.additions}</span>{' '}
+                    <span className="text-ink-muted">-{f.deletions}</span>
                   </span>
                 </button>
                 {expanded === f.filename && f.patch && (
                   <pre
                     data-lenis-prevent
-                    className="max-h-72 overflow-auto border-t border-white/10 bg-[#010120] p-3 text-[10px] leading-relaxed font-mono text-white/80 whitespace-pre"
+                    className="max-h-72 overflow-auto border-t border-hairline bg-canvas p-3 text-xs leading-relaxed font-mono text-ink-soft whitespace-pre"
                   >
                     {f.patch}
                   </pre>
                 )}
                 {expanded === f.filename && !f.patch && (
-                  <div className="border-t border-white/10 px-3.5 py-2.5 text-xs text-white/40 font-mono">
+                  <div className="border-t border-hairline px-3.5 py-2.5 text-xs text-ink-muted">
                     Binary or large file modified; open in Code editor to view.
                   </div>
                 )}
@@ -284,16 +289,16 @@ export function ChangesReviewPanel() {
             <button
               onClick={approveAndMerge}
               disabled={busy}
-              className="flex-1 py-3 px-4 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white text-xs font-mono uppercase tracking-wider font-semibold transition shadow-lg shadow-[#ef2cc1]/20 disabled:opacity-40"
+              className={`${PRIMARY_BUTTON} flex-1 text-sm transition disabled:opacity-40`}
             >
-              {merging ? 'MERGING...' : 'APPROVE & MERGE'}
+              {merging ? 'Merging...' : 'Approve & merge'}
             </button>
             <button
               onClick={discardBranch}
               disabled={busy}
-              className="py-3 px-5 rounded bg-white/5 hover:bg-rose-500/20 border border-white/10 text-white/60 hover:text-rose-300 text-xs font-mono uppercase tracking-wider font-semibold transition disabled:opacity-40"
+              className={`${GHOST_BUTTON} text-sm transition disabled:opacity-40`}
             >
-              {discarding ? 'DISCARDING...' : 'DISCARD'}
+              {discarding ? 'Discarding...' : 'Discard'}
             </button>
           </div>
         </>

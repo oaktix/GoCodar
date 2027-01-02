@@ -5,7 +5,6 @@ import { useAuth } from '@/lib/auth/auth-context';
 import { FileListSkeleton, DiffSkeleton } from '@/components/ui/SkeletonLoader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
-import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 
 interface GitHubFile {
   path: string;
@@ -14,16 +13,19 @@ interface GitHubFile {
 }
 
 const EXT_COLORS: Record<string, string> = {
-  ts: 'text-[#c8f6f9]',
-  tsx: 'text-[#ef2cc1]',
-  js: 'text-amber-300',
-  jsx: 'text-amber-200',
-  css: 'text-[#fc4c02]',
-  json: 'text-[#bdbbff]',
-  md: 'text-white/60',
-  sql: 'text-emerald-400',
-  default: 'text-white/50',
+  ts: 'text-action',
+  tsx: 'text-action',
+  js: 'text-ink-soft',
+  jsx: 'text-ink-soft',
+  css: 'text-ink-soft',
+  json: 'text-ink-soft',
+  md: 'text-ink-muted',
+  sql: 'text-ink-soft',
+  default: 'text-ink-muted',
 };
+
+const PRIMARY_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-full bg-action text-on-action px-[22px] py-[11px] font-normal';
 
 function fileColor(name: string) {
   const ext = name.split('.').pop() || '';
@@ -218,12 +220,12 @@ export function MobileEditor() {
   // Gate: no repository selected
   if (!repo) {
     return (
-      <div className="flex flex-col h-full items-center justify-center bg-[#010120] text-white p-8">
+      <div className="flex flex-col h-full items-center justify-center bg-canvas text-ink p-8">
         <EmptyState
-          eyebrow="REPOSITORY REQUIRED"
-          title="No Repository Selected"
+          eyebrow="Repository required"
+          title="No repository selected"
           description="Connect and select a GitHub repository from workspace settings to browse files, review code, and commit edits live."
-          actionLabel="SELECT REPOSITORY"
+          actionLabel="Select repository"
           onAction={() => {
             window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'profile' } }));
           }}
@@ -233,31 +235,31 @@ export function MobileEditor() {
   }
 
   return (
-    <div className="flex flex-col h-full bg-[#010120] text-white font-sans overflow-hidden">
+    <div className="flex flex-col h-full bg-canvas text-ink font-sans overflow-hidden">
       {/* Header bar */}
-      <div className="px-4 py-3 bg-[#070724] border-b border-white/10">
+      <div className="px-4 py-3 bg-card border-b border-hairline">
         <div className="flex items-center justify-between mb-2 gap-2">
           <div className="flex items-center gap-2 text-xs truncate min-w-0 flex-1">
-            <svg className="w-4 h-4 fill-current text-white/50 shrink-0" viewBox="0 0 24 24">
+            <svg className="w-4 h-4 fill-current text-ink-muted shrink-0" viewBox="0 0 24 24">
               <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
             </svg>
-            <span className="truncate font-mono font-semibold text-white/90 text-xs">{repo}</span>
+            <span className="truncate font-mono font-semibold text-ink text-xs">{repo}</span>
 
             {/* Branch selector dropdown */}
             {branches.length > 0 ? (
               <select
                 value={activeBranch}
                 onChange={(e) => selectRepo(repo, e.target.value)}
-                className="px-2 py-0.5 rounded bg-[#010120] text-[10px] text-white/90 border border-white/10 font-mono uppercase tracking-wider focus:outline-none cursor-pointer"
+                className="px-2.5 py-0.5 rounded-full bg-parchment text-xs text-ink-soft border border-hairline font-mono focus:outline-none cursor-pointer"
               >
                 {branches.map((b) => (
-                  <option key={b} value={b} className="bg-[#070724] text-white">
+                  <option key={b} value={b} className="bg-card text-ink">
                     {b}
                   </option>
                 ))}
               </select>
             ) : (
-              <span className="shrink-0 px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-mono uppercase tracking-wider">
+              <span className="shrink-0 rounded-full bg-parchment border border-hairline text-xs px-2.5 py-0.5 text-ink-soft font-mono">
                 {activeBranch}
               </span>
             )}
@@ -265,10 +267,10 @@ export function MobileEditor() {
 
           <button
             onClick={fetchFileTree}
-            className="text-white/40 hover:text-white transition p-1"
+            className="text-ink-muted hover:text-ink transition p-1 rounded-full"
             title="Refresh files"
           >
-            <svg className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin text-[#c8f6f9]' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className={`w-3.5 h-3.5 ${loadingFiles ? 'animate-spin text-action' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
           </button>
@@ -276,26 +278,26 @@ export function MobileEditor() {
 
         {/* Filter input */}
         <div className="relative">
-          <svg className="w-3.5 h-3.5 text-white/30 absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="FILTER FILES..."
-            className="w-full pl-8 pr-3 py-1.5 rounded bg-[#010120] border border-white/10 text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#ef2cc1] transition font-mono uppercase tracking-wider"
+            placeholder="Filter files..."
+            className="w-full pl-8 pr-3 py-1.5 rounded-full bg-canvas border border-hairline text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:border-action transition"
           />
         </div>
       </div>
 
       <div className="flex flex-1 overflow-hidden">
         {/* File tree navigation */}
-        <div data-lenis-prevent className="w-48 sm:w-56 shrink-0 border-r border-white/10 overflow-y-auto bg-[#070724]/60">
+        <div data-lenis-prevent className="w-48 sm:w-56 shrink-0 border-r border-hairline overflow-y-auto bg-card">
           {error ? (
             <div className="p-3">
               <ErrorState
-                title="Tree Error"
+                title="Tree error"
                 message={error}
                 onRetry={fetchFileTree}
               />
@@ -303,7 +305,7 @@ export function MobileEditor() {
           ) : loadingFiles ? (
             <FileListSkeleton />
           ) : filteredFiles.length === 0 ? (
-            <div className="p-4 text-xs font-mono uppercase tracking-wider text-white/30 text-center">
+            <div className="p-4 text-xs text-ink-muted text-center">
               No files match
             </div>
           ) : (
@@ -314,8 +316,8 @@ export function MobileEditor() {
                     onClick={() => setSelectedFile(f)}
                     className={`w-full text-left px-3 py-1.5 text-xs font-mono truncate flex items-center gap-1.5 transition ${
                       selectedFile === f
-                        ? 'bg-[#c8f6f9]/15 text-[#c8f6f9] font-semibold border-l-2 border-[#c8f6f9]'
-                        : 'text-white/60 hover:bg-white/5 hover:text-white'
+                        ? 'bg-action/10 text-action font-semibold border-l-2 border-action'
+                        : 'text-ink-muted hover:bg-parchment hover:text-ink'
                     }`}
                   >
                     <svg className={`w-3.5 h-3.5 shrink-0 ${fileColor(f)}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -330,50 +332,50 @@ export function MobileEditor() {
         </div>
 
         {/* Code editor pane */}
-        <div className="flex flex-col flex-1 overflow-hidden bg-[#010120]">
+        <div className="flex flex-col flex-1 overflow-hidden bg-canvas">
           {selectedFile && (
-            <div className="px-3.5 py-1.5 bg-[#070724] border-b border-white/10 text-[10px] text-white/60 font-mono truncate flex items-center justify-between">
+            <div className="px-3.5 py-1.5 bg-card border-b border-hairline text-xs text-ink-muted font-mono truncate flex items-center justify-between">
               <span className="truncate">{selectedFile}</span>
-              <ShimmerBadge text="BUFFER ACTIVE" variant="neutral" />
+              <span className="rounded-full bg-parchment text-ink-soft text-xs px-2.5 py-0.5 font-sans shrink-0">Buffer active</span>
             </div>
           )}
 
-          <div data-lenis-prevent className="flex-1 overflow-auto bg-[#010120]">
+          <div data-lenis-prevent className="flex-1 overflow-auto bg-canvas">
             {loadingContent ? (
               <DiffSkeleton />
             ) : (
               <textarea
                 value={fileContent}
                 onChange={(e) => setFileContent(e.target.value)}
-                className="w-full h-full bg-transparent text-[#f5f5f7] font-mono text-xs focus:outline-none resize-none p-4 leading-relaxed"
+                className="w-full h-full bg-transparent text-ink font-mono text-xs focus:outline-none resize-none p-4 leading-relaxed"
                 spellCheck={false}
               />
             )}
           </div>
 
           {/* Footer action bar */}
-          <div className="px-3.5 py-2.5 bg-[#070724] border-t border-white/10 flex items-center justify-between text-xs">
-            <span className="text-white/40 truncate max-w-[50%] font-mono text-[10px] uppercase tracking-wider">
-              {selectedFile || 'NO FILE SELECTED'}
+          <div className="px-3.5 py-2.5 bg-card border-t border-hairline flex items-center justify-between text-xs">
+            <span className="text-ink-muted truncate max-w-[50%] font-mono text-xs">
+              {selectedFile || 'No file selected'}
             </span>
             <div className="flex items-center gap-2">
               {saveMsg && (
-                <span className="text-xs font-mono uppercase tracking-wider text-[#c8f6f9]">{saveMsg}</span>
+                <span className={`text-xs ${saveMsg.startsWith('✓') ? 'text-success' : 'text-danger'}`}>{saveMsg}</span>
               )}
               <button
                 onClick={handleSaveToGitHub}
                 disabled={isSaving || !selectedFile || loadingContent}
-                className="px-4 py-2 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 disabled:opacity-30 text-white font-mono text-[11px] font-semibold uppercase tracking-wider transition shadow-md shadow-[#ef2cc1]/20 flex items-center gap-1.5"
+                className={`${PRIMARY_BUTTON} text-xs transition disabled:opacity-30`}
               >
                 {isSaving ? (
                   <>
                     <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                     </svg>
-                    COMMITTING...
+                    Committing...
                   </>
                 ) : (
-                  'COMMIT TO GITHUB'
+                  'Commit to GitHub'
                 )}
               </button>
             </div>

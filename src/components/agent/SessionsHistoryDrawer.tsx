@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 
 export interface ChatSession {
   id: string;
@@ -24,6 +23,9 @@ interface SessionsHistoryDrawerProps {
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
 }
+
+const PRIMARY_BUTTON =
+  'inline-flex items-center justify-center rounded-full bg-action text-on-action px-[22px] py-[11px] font-normal';
 
 export function SessionsHistoryDrawer({
   isOpen,
@@ -76,28 +78,30 @@ export function SessionsHistoryDrawer({
     <div className="fixed inset-0 z-50 flex font-sans">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/40 transition-opacity"
         onClick={onClose}
       />
 
       {/* Drawer Panel */}
-      <div className="relative w-full max-w-sm h-full bg-[#070724] border-r border-white/10 flex flex-col z-10 text-white shadow-2xl">
+      <div className="relative w-full max-w-sm h-full bg-card border-r border-hairline flex flex-col z-10 text-ink">
         {/* Header */}
-        <div className="p-4 border-b border-white/10 flex items-center justify-between">
+        <div className="p-4 border-b border-hairline flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold font-mono uppercase tracking-wider text-white">
-                CONVERSATION HISTORY
+              <h2 className="text-sm font-semibold text-ink">
+                Conversation history
               </h2>
-              <ShimmerBadge text={`${sessions.length} THREADS`} variant="together" />
+              <span className="rounded-full text-xs px-2.5 py-0.5 font-semibold text-action bg-action/10">
+                {`${sessions.length} threads`}
+              </span>
             </div>
-            <p className="text-[11px] text-white/50 mt-0.5">
+            <p className="text-xs text-ink-muted mt-0.5">
               Persistent memory across models & repos
             </p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/60 hover:text-white transition"
+            className="p-1.5 rounded-full bg-parchment text-ink transition"
             title="Close Drawer"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -107,33 +111,33 @@ export function SessionsHistoryDrawer({
         </div>
 
         {/* New Chat Action Button */}
-        <div className="p-3 border-b border-white/10">
+        <div className="p-3 border-b border-hairline">
           <button
             onClick={() => {
               onNewSession();
               onClose();
             }}
-            className="w-full py-2.5 px-4 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono text-xs uppercase tracking-wider font-semibold transition flex items-center justify-center gap-2 shadow-md shadow-[#ef2cc1]/20 cursor-pointer"
+            className={`${PRIMARY_BUTTON} w-full gap-2 text-sm cursor-pointer transition`}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
             </svg>
-            START NEW CONVERSATION
+            Start new conversation
           </button>
         </div>
 
         {/* Search Input */}
-        <div className="p-3 border-b border-white/10">
+        <div className="p-3 border-b border-hairline">
           <div className="relative">
             <input
               type="text"
               placeholder="Search conversations..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 bg-[#010120] border border-white/10 rounded text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#c8f6f9]/50 transition"
+              className="w-full pl-8 pr-3 py-2 bg-parchment border border-hairline rounded-full text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-action transition"
             />
             <svg
-              className="w-3.5 h-3.5 text-white/40 absolute left-2.5 top-2.5"
+              className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -151,8 +155,8 @@ export function SessionsHistoryDrawer({
         {/* Sessions List */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2" data-lenis-prevent>
           {filteredSessions.length === 0 ? (
-            <div className="p-6 text-center text-xs text-white/50 space-y-1">
-              <p className="text-white/80 font-semibold">{search.trim() ? 'No matching conversations' : 'No conversations yet'}</p>
+            <div className="p-6 text-center text-xs text-ink-muted space-y-1">
+              <p className="text-ink font-semibold">{search.trim() ? 'No matching conversations' : 'No conversations yet'}</p>
               <p>{search.trim() ? 'Try a different search term.' : 'Start a new conversation to see it listed here.'}</p>
             </div>
           ) : (
@@ -167,10 +171,10 @@ export function SessionsHistoryDrawer({
                     onSelectSession(session.id);
                     onClose();
                   }}
-                  className={`p-3 rounded border transition cursor-pointer group relative ${
+                  className={`p-3 rounded-lg border transition cursor-pointer group relative ${
                     isActive
-                      ? 'border-[#c8f6f9]/40 bg-[#010120] shadow-md shadow-[#c8f6f9]/5'
-                      : 'border-white/5 bg-[#010120]/50 hover:bg-[#010120] hover:border-white/15'
+                      ? 'border-action bg-parchment'
+                      : 'border-hairline bg-canvas hover:bg-parchment'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -184,12 +188,12 @@ export function SessionsHistoryDrawer({
                           type="text"
                           value={editTitle}
                           onChange={(e) => setEditTitle(e.target.value)}
-                          className="flex-1 px-2 py-1 bg-[#070724] border border-[#c8f6f9]/50 rounded text-xs text-white focus:outline-none"
+                          className="flex-1 px-2 py-1 bg-card border border-action rounded-sm text-xs text-ink focus:outline-none"
                           autoFocus
                         />
                         <button
                           type="submit"
-                          className="px-2 py-1 rounded bg-[#c8f6f9] text-[#010120] text-[10px] font-bold"
+                          className="px-2.5 py-1 rounded-full bg-action text-on-action text-xs"
                         >
                           Save
                         </button>
@@ -198,16 +202,16 @@ export function SessionsHistoryDrawer({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           {isActive && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#c8f6f9] animate-pulse shrink-0" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-action shrink-0" />
                           )}
-                          <h4 className="text-xs font-semibold text-white/90 truncate font-mono">
+                          <h4 className="text-sm font-semibold text-ink truncate">
                             {session.title || 'Untitled Session'}
                           </h4>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[10px] text-white/40 font-mono">
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-ink-muted">
                           <span>{formatRelativeTime(session.updatedAt)}</span>
                           <span>•</span>
-                          <span className="text-[#c8f6f9]/80 truncate max-w-[120px]">
+                          <span className="text-action truncate max-w-[120px]">
                             {session.model.split('/').pop()?.split(':')[0] || session.model}
                           </span>
                           <span>•</span>
@@ -221,7 +225,7 @@ export function SessionsHistoryDrawer({
                       <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition shrink-0">
                         <button
                           onClick={(e) => handleStartRename(session, e)}
-                          className="p-1 rounded hover:bg-white/10 text-white/40 hover:text-white"
+                          className="p-1 rounded-full bg-parchment text-ink-muted hover:text-ink"
                           title="Rename Thread"
                         >
                           <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -236,7 +240,7 @@ export function SessionsHistoryDrawer({
                                 onDeleteSession(session.id);
                               }
                             }}
-                            className="p-1 rounded hover:bg-white/10 text-white/40 hover:text-rose-400"
+                            className="p-1 rounded-full bg-parchment text-ink-muted hover:text-ink"
                             title="Delete Thread"
                           >
                             <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -254,7 +258,7 @@ export function SessionsHistoryDrawer({
         </div>
 
         {/* Footer info */}
-        <div className="p-3 border-t border-white/10 text-center font-mono text-[10px] text-white/40">
+        <div className="p-3 border-t border-hairline text-center text-xs text-ink-muted">
           GoCoder Autonomous Studio • Sessions Synced
         </div>
       </div>

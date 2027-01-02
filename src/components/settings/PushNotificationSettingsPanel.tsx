@@ -53,18 +53,18 @@ export function PushNotificationSettingsPanel() {
   const isDenied = permissionState === 'denied';
 
   return (
-    <div className="p-6 rounded-3xl bg-[#1c1c1e] border border-white/10 text-white font-sans space-y-6">
+    <div className="p-6 rounded-lg bg-card border border-hairline text-ink font-sans space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between pb-4 border-b border-white/10">
+      <div className="flex items-center justify-between pb-4 border-b border-hairline">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-white/10">
-            <svg className="w-6 h-6 text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div className="p-2.5 rounded-sm bg-parchment">
+            <svg className="w-6 h-6 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 01-6 0v-1m6 0H9" />
             </svg>
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Push & Build Notifications</h3>
-            <p className="text-xs text-white/60">
+            <h3 className="text-sm font-semibold text-ink">Push & build notifications</h3>
+            <p className="text-xs text-ink-muted">
               {isGranted
                 ? 'Active — alerts sent for builds, deploys, and agent events'
                 : isDenied
@@ -75,27 +75,27 @@ export function PushNotificationSettingsPanel() {
         </div>
 
         <span
-          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 ${
+          className={`px-2.5 py-0.5 rounded-full text-xs flex items-center gap-1.5 ${
             isGranted
-              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+              ? 'text-success bg-success/10'
               : isDenied
-              ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-              : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+              ? 'text-danger bg-danger/10'
+              : 'text-ink-muted bg-parchment'
           }`}
         >
-          <span className={`w-1.5 h-1.5 rounded-full ${isGranted ? 'bg-emerald-400 animate-pulse' : isDenied ? 'bg-rose-400' : 'bg-amber-400'}`} />
+          <span className={`w-1.5 h-1.5 rounded-full ${isGranted ? 'bg-success' : isDenied ? 'bg-danger' : 'bg-ink-muted'}`} />
           {isGranted ? 'Enabled' : isDenied ? 'Blocked' : 'Disabled'}
         </span>
       </div>
 
       {/* Body / Action */}
       <div className="space-y-4">
-        <p className="text-xs text-white/70 leading-relaxed">
+        <p className="text-xs text-ink-soft leading-relaxed">
           Stay notified when your AI agent completes code generation, long-running build tasks finish, or deployments go live on Vercel/Netlify.
         </p>
 
         {isDenied && (
-          <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-start gap-2">
+          <div className="p-3 rounded-sm bg-danger/10 text-danger text-xs flex items-start gap-2">
             <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
@@ -104,7 +104,7 @@ export function PushNotificationSettingsPanel() {
         )}
 
         {testSent && (
-          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center gap-2">
+          <div className="p-3 rounded-sm bg-success/10 text-success text-xs flex items-center gap-2">
             <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
@@ -116,20 +116,20 @@ export function PushNotificationSettingsPanel() {
           <button
             onClick={handleTogglePush}
             disabled={isSubscribing}
-            className={`w-full py-3 px-4 rounded-2xl text-xs font-bold transition flex items-center justify-center gap-2 ${
+            className={`w-full inline-flex items-center justify-center gap-2 rounded-full px-[22px] py-[11px] font-normal text-xs transition ${
               isGranted
-                ? 'bg-white/10 hover:bg-white/20 text-white border border-white/10'
-                : 'bg-[#2997ff] hover:bg-[#0077ed] text-white shadow-lg shadow-[#2997ff]/20'
+                ? 'bg-transparent border border-action text-action'
+                : 'bg-action hover:bg-action-focus text-on-action'
             }`}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 01-6 0v-1m6 0H9" />
             </svg>
             {isSubscribing
-              ? 'Requesting Permission...'
+              ? 'Requesting permission...'
               : isGranted
-              ? 'Send Test Notification'
-              : 'Enable Push Notifications'}
+              ? 'Send test notification'
+              : 'Enable push notifications'}
           </button>
         )}
       </div>

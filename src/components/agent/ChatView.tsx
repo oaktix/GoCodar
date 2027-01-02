@@ -11,10 +11,10 @@ import { MessageSkeleton } from '@/components/ui/SkeletonLoader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
-import { GradientText } from '@/components/ui/GradientText';
 import { SessionsHistoryDrawer, ChatSession } from './SessionsHistoryDrawer';
 import { ModelSwitcherModal } from './ModelSwitcherModal';
 import { startRun, streamRunEvents, cancelRun } from '@/lib/agent/run-client';
+import type { AgentPlan } from '@/lib/agent/plan';
 import { classifyErrorText, describeUiError, UiErrorCode } from '@/lib/errors/ui-errors';
 import { FreeModelNotice, isFreeModelId } from '@/components/ui/FreeModelNotice';
 
@@ -38,12 +38,15 @@ export interface ChatMessage {
   sender: 'user' | 'agent';
   content: string;
   timestamp: string;
-  mode?: 'plan' | 'build';
   status?: 'queued' | 'thinking' | 'done' | 'error' | 'stopped' | 'needs_input';
-  /** The run's intent. A reply to a needs_input question continues with the same intent. */
-  intent?: 'question' | 'plan' | 'build';
+  /** Set on the user message that approved a plan. A retry of that message keeps the approval. */
+  approvedPlan?: AgentPlan;
+  /** A plan the agent proposed, waiting for the user to approve it or reply with changes. */
+  plan?: AgentPlan;
   turnLimitReached?: boolean;
   suggestedPrompt?: string;
+  /** Set when a paused execution can resume: the steps that are still left. */
+  resumePlan?: AgentPlan;
   rounds?: number;
   isSystemNotice?: boolean;
   /** Set when the failure is known locally (e.g. no key connected). Otherwise classified from text. */
@@ -82,7 +85,7 @@ export function ChatView() {
       {
         id: '1',
         sender: 'agent',
-        content: `Connected to ${initialProvider || 'OpenRouter'} using ${initialModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. Ready to read files, search code, and write directly to branch ${user?.selectedBranch || 'main'}.`,
+        content: `Connected to ${initialProvider || 'OpenRouter'} using ${initialModel || DEFAULT_CLIENT_OPENROUTER_MODEL}. Ask a question, or describe a change. For a change I will propose a plan for your approval before anything is written to ${user?.selectedBranch || 'main'}.`,
         timestamp: 'Just now',
       },
     ],
@@ -266,7 +269,6 @@ export function ChatView() {
   useEffect(() => {
     void restorePushSubscription();
   }, []);
-  const [executionMode, setExecutionMode] = useState<'plan' | 'build'>('plan');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
 
@@ -636,7 +638,7 @@ export function ChatView() {
     }
   };
 
-  const handleSend = async (overridePrompt?: string, forceMode?: 'plan' | 'build') => {
+  const handleSend = async (overridePrompt?: string, options?: { approvedPlan?: AgentPlan }) => {
     const userPrompt = (overridePrompt || input).trim();
     if (!userPrompt || isProcessing) return;
 
@@ -656,14 +658,9 @@ export function ChatView() {
       return;
     }
 
-    // Only an explicit action (approve / build / plan button) sets the intent here. Typed messages are
-    // classified by the agent (src/lib/agent/intent.ts), so a question is never turned into a build.
-    // A reply to a paused run (needs_input) continues with that run's intent, so "yes" or "the blue one"
-    // finishes the same task instead of being classified as a new question.
-    const lastAgent = [...messages].reverse().find((m) => m.sender === 'agent');
-    const resumeIntent = lastAgent?.status === 'needs_input' ? lastAgent.intent ?? 'question' : undefined;
-    const runIntent = resumeIntent ?? forceMode;
-    const modeToUse: 'plan' | 'build' = runIntent === 'build' ? 'build' : runIntent ? 'plan' : executionMode;
+    // Only an approved plan lets the agent write. Every other message goes to the agent, which answers,
+    // asks, or proposes a plan. The agent decides which one fits.
+    const approvedPlan = options?.approvedPlan;
 
     // Alerts: ask once, on the first run, so the user hears about finished work and questions.
     if (
@@ -679,7 +676,7 @@ export function ChatView() {
       id: Date.now().toString(),
       sender: 'user',
       content: userPrompt,
-      mode: modeToUse,
+      approvedPlan,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -699,10 +696,11 @@ export function ChatView() {
       id: agentMsgId,
       sender: 'agent',
       content: '',
-      mode: modeToUse,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: 'thinking',
       tools: [],
+      // An approved plan shows its steps as they run.
+      planSteps: approvedPlan?.steps.map((s, i) => ({ id: String(i + 1), description: s, status: 'pending' as const })),
     };
 
     setMessages((prev) => [...prev, placeholderAgentMsg]);
@@ -715,7 +713,7 @@ export function ChatView() {
         content: m.content,
       }));
 
-    history.push({ role: 'user', content: `[Mode: ${modeToUse.toUpperCase()}]\n${userPrompt}` });
+    history.push({ role: 'user', content: userPrompt });
 
     let streamFailed = false;
     try {
@@ -724,8 +722,7 @@ export function ChatView() {
       const queuedRunId = await startRun(
         {
 messages: history,
-          mode: modeToUse,
-          intent: runIntent,
+          approvedPlan,
           provider: activeSession.provider || user?.aiProvider || 'openrouter',
           model: activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
           apiKey: aiKey || '',
@@ -871,20 +868,11 @@ messages: history,
                 })
               );
             } else if (event.type === 'plan_ready') {
-              const incomingTasks = (event.tasks || []).map((t: string, idx: number) => ({
-                id: String(idx + 1),
-                description: t,
-                status: 'pending' as const,
-              }));
-
+              // The agent proposed changes. The plan card waits for approval; nothing is written yet.
+              const plan = event.plan as AgentPlan | undefined;
+              setActiveToolStatus('Plan ready for your review');
               setMessages((prev) =>
-                prev.map((msg) => {
-                  if (msg.id !== agentMsgId) return msg;
-                  return {
-                    ...msg,
-                    planSteps: incomingTasks.length > 0 ? incomingTasks : msg.planSteps,
-                  };
-                })
+                prev.map((msg) => (msg.id === agentMsgId && plan ? { ...msg, plan, planApproved: false } : msg))
               );
             } else if (event.type === 'needs_input') {
               // The agent paused to ask a question. Stop the live indicator and show the question.
@@ -902,8 +890,6 @@ messages: history,
                         ...msg,
                         status: 'needs_input',
                         content: String(event.question || 'The agent needs more information.'),
-                        intent: event.intent === 'build' || event.intent === 'plan' ? event.intent : 'question',
-                        mode: event.mode === 'build' ? 'build' : 'plan',
                       }
                     : msg
                 )
@@ -918,29 +904,10 @@ messages: history,
                 prev.map((msg) => {
                   if (msg.id !== agentMsgId) return msg;
 
-                  let planSteps: PlanStep[] = msg.planSteps || [];
-                  if (modeToUse === 'plan' && (!planSteps || planSteps.length === 0)) {
-                    const extracted = msg.content
-                      .split('\n')
-                      .map((l) => l.trim())
-                      .filter((l) => /^(?:[-*]|\d+[.)]|TASK\b)/i.test(l))
-                      .map((l, idx) => ({
-                        id: String(idx + 1),
-                        description: l.replace(/^(?:TASK\s*\d*\s*[:)>\-]\s*|[-*]\s*|\d+[.)]\s*)/i, '').trim(),
-                        status: 'pending' as const,
-                      }))
-                      .filter((s) => s.description.length > 0);
-
-                    if (extracted.length > 0) {
-                      planSteps = extracted.slice(0, 8);
-                    }
-                  }
-
                   return {
                     ...msg,
                     status: 'done',
                     ...(activePersona ? { persona: activePersona } : {}),
-                    planSteps: planSteps.length > 0 ? planSteps : undefined,
                     mergeInfo: event.mergeData
                       ? {
                           baseBranch: event.mergeData.baseBranch,
@@ -963,7 +930,6 @@ messages: history,
                   JSON.stringify({
                     runId: event.run_log_id,
                     agentMsgId,
-                    mode: modeToUse,
                     startTime: Date.now(),
                   })
                 );
@@ -984,6 +950,9 @@ messages: history,
                     status: 'done',
                     turnLimitReached: true,
                     suggestedPrompt: event.suggestedPrompt,
+                    resumePlan: Array.isArray(event.pendingTasks) && event.pendingTasks.length > 0
+                      ? { title: 'Continue the approved plan', summary: '', steps: event.pendingTasks, files: [], verification: [] }
+                      : undefined,
                     rounds: event.rounds,
                   };
                 })
@@ -1002,7 +971,6 @@ messages: history,
                       ...msg,
                       status: 'done',
                       turnLimitReached: true,
-                      suggestedPrompt: 'Proceed with implementing the planned changes now.',
                       rounds: 18,
                     };
                   })
@@ -1056,10 +1024,10 @@ messages: history,
       // Send notification if app is in background/minimized or permission is granted
       if (!streamFailed) {
         const isHidden = typeof document !== 'undefined' && document.hidden;
-        const notifTitle = modeToUse === 'plan' ? 'Implementation Plan Ready' : 'Build Completed';
-        const notifBody = modeToUse === 'plan'
-          ? 'GoCodar AI finished researching and formulated an Implementation Plan for you to review.'
-          : 'GoCodar AI finished executing and committing changes.';
+        const notifTitle = approvedPlan ? 'Build Completed' : 'GoCodar AI replied';
+        const notifBody = approvedPlan
+          ? 'GoCodar AI finished executing and committing changes.'
+          : 'GoCodar AI has an answer, a question, or a plan for you to review.';
         
         // Always trigger notification if window is minimized/hidden, or if push is enabled
         try {
@@ -1079,87 +1047,59 @@ messages: history,
     }
   };
 
-  return (
-    <div className="flex flex-col h-full bg-[#010120] text-white font-sans selection:bg-[#ef2cc1]/30 relative">
-      {/* Global STOP Button - top right corner, always visible when processing */}
-      {isProcessing && (
-        <div className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] font-mono uppercase tracking-wider">
-          <button
-            onClick={handleStopProcess}
-            className="flex items-center gap-1.5"
-          >
-            <span className="w-2 h-2 bg-rose-400 rounded-sm" />
-            STOP AGENT
-          </button>
-        </div>
-      )}
+  // What the next reply means, so the composer can say it. Derived from the latest agent message.
+  const latestAgent = [...messages].reverse().find((m) => m.sender === 'agent');
+  const awaitingAnswer = latestAgent?.status === 'needs_input';
+  const awaitingPlanDecision = Boolean(latestAgent?.plan && !latestAgent.planApproved);
+  const runningStep = latestAgent?.planSteps?.findIndex((s: PlanStep) => s.status === 'in_progress') ?? -1;
+  const stepCount = latestAgent?.planSteps?.length ?? 0;
+  const composerHint = awaitingAnswer
+    ? 'Reply to answer the question.'
+    : awaitingPlanDecision
+      ? 'Reply to revise the plan, or approve it above.'
+      : isProcessing
+        ? runningStep >= 0 && stepCount > 0
+          ? `Working on step ${runningStep + 1} of ${stepCount}.`
+          : 'Working…'
+        : 'Ask a question, or describe a change…';
 
+  return (
+    <div className="flex flex-col h-full bg-canvas text-ink font-sans selection:bg-action/20 relative">
       {/* Toast Feedback Notification */}
       {toastText && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded bg-[#070724] text-white text-xs font-mono uppercase tracking-wider border border-white/20 shadow-2xl flex items-center gap-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#c8f6f9] animate-ping" />
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-card border border-hairline text-ink text-xs flex items-center gap-2">
+          <span className="w-1.5 h-1.5 rounded-full bg-action animate-ping" />
           <span>{toastText}</span>
         </div>
       )}
 
-      {/* Header Bar - Together.ai Obsidian Chrome */}
-      <div className="px-4 py-2.5 bg-[#070724]/90 backdrop-blur-md border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        {/* Left: Sessions & Thread Management */}
-        <div className="flex items-center gap-1.5">
+      {/* Header Bar - frosted Apple nav bar */}
+      <div className="frosted px-4 py-2.5 border-b border-hairline flex flex-wrap items-center justify-between gap-2.5 text-xs text-ink">
+        {/* Left: Sessions & Thread Management (segmented pill) */}
+        <div className="flex items-center gap-1 rounded-full bg-parchment p-1">
           <button
             onClick={() => setIsSessionsDrawerOpen(true)}
-            className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white font-mono text-[11px] uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3 py-1.5 rounded-full bg-transparent hover:bg-canvas text-ink text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             title="View conversation history & sessions"
           >
-            <svg className="w-3.5 h-3.5 text-[#c8f6f9]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-3.5 h-3.5 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
             </svg>
-            <span className="font-semibold">THREADS</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-[9px] text-white/70 font-mono">
+            <span className="font-semibold">Threads</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-canvas text-ink-muted text-xs">
               {sessions.length}
             </span>
           </button>
 
           <button
             onClick={handleNewSession}
-            className="px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 hover:text-white font-mono text-[11px] uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
+            className="px-2.5 py-1.5 rounded-full bg-transparent hover:bg-canvas text-ink-soft hover:text-ink text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
             title="Start new conversation"
           >
-            <svg className="w-3.5 h-3.5 text-[#ef2cc1]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-3.5 h-3.5 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
             </svg>
-            <span className="hidden sm:inline">NEW CHAT</span>
-          </button>
-        </div>
-
-        {/* Center: Mode Switcher */}
-        <div className="flex items-center gap-1 bg-[#010120] p-1 rounded border border-white/10">
-          <button
-            onClick={() => setExecutionMode('plan')}
-            className={`px-2.5 py-1 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
-              executionMode === 'plan'
-                ? 'bg-[#c8f6f9] text-[#000000] shadow-sm'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-            </svg>
-            PLAN
-          </button>
-
-          <button
-            onClick={() => setExecutionMode('build')}
-            className={`px-2.5 py-1 rounded font-mono text-[11px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 ${
-              executionMode === 'build'
-                ? 'bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] text-white shadow-sm'
-                : 'text-white/60 hover:text-white'
-            }`}
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
-            </svg>
-            BUILD
+            <span className="hidden sm:inline">New chat</span>
           </button>
         </div>
 
@@ -1168,15 +1108,15 @@ messages: history,
           {/* Interactive Model Quick Switcher Dropdown */}
           <button
             onClick={() => setIsModelPickerOpen(true)}
-            className="px-2.5 py-1 rounded bg-[#010120] hover:bg-[#070724] border border-white/10 hover:border-white/25 text-white/90 text-[11px] font-mono uppercase tracking-wider flex items-center gap-1.5 transition cursor-pointer group"
+            className="px-3 py-1.5 rounded-full bg-parchment hover:bg-surface border border-hairline text-ink text-xs flex items-center gap-1.5 transition cursor-pointer group"
             title="Click to switch AI model in real time"
           >
-            <span className="w-2 h-2 rounded-full bg-[#c8f6f9] animate-pulse shrink-0" />
-            <span className="text-white/40 hidden md:inline">MODEL:</span>
-            <span className="font-semibold text-white max-w-[110px] sm:max-w-[150px] truncate">
+            <span className="w-2 h-2 rounded-full bg-action animate-pulse shrink-0" />
+            <span className="text-ink-muted hidden md:inline">Model</span>
+            <span className="font-semibold text-ink max-w-[110px] sm:max-w-[150px] truncate">
               {(activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL).split('/').pop()?.split(':')[0]}
             </span>
-            <svg className="w-3 h-3 text-white/40 group-hover:text-white transition shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-3 h-3 text-ink-muted group-hover:text-ink transition shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
             </svg>
           </button>
@@ -1184,7 +1124,7 @@ messages: history,
           <button
             onClick={handleRescindAction}
             disabled={messages.length <= 1 || isProcessing}
-            className="p-1.5 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 border border-white/10 text-white/70 hover:text-white font-mono text-[11px] transition"
+            className="p-1.5 rounded-full bg-parchment hover:bg-surface disabled:opacity-30 text-ink-soft hover:text-ink transition"
             title="Rescind last action"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1194,7 +1134,7 @@ messages: history,
 
           <button
             onClick={handleClearHistory}
-            className="p-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/50 hover:text-rose-400 transition"
+            className="p-1.5 rounded-full bg-parchment hover:bg-surface text-ink-muted hover:text-ink transition"
             title="Reset conversation messages"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1205,14 +1145,14 @@ messages: history,
       </div>
 
       {/* Messages Stream Body - with Lenis prevent attribute and GSAP ref */}
-      <div ref={messageContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4" data-lenis-prevent>
+      <div ref={messageContainerRef} className="flex-1 overflow-y-auto bg-canvas p-4 sm:p-6 space-y-5" data-lenis-prevent>
         {messages.map((m) => {
           // Render inline system notice (e.g. model switched)
           if (m.isSystemNotice) {
             return (
               <div key={m.id} className="chat-message-item w-full flex justify-center my-1.5">
-                <div className="px-3 py-1 rounded-full bg-[#070724] border border-[#c8f6f9]/20 text-[#c8f6f9] font-mono text-[10px] uppercase tracking-wider flex items-center gap-2 shadow-sm">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#c8f6f9] animate-pulse" />
+                <div className="px-3 py-1 rounded-full bg-parchment text-ink-muted text-xs flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-action animate-pulse" />
                   <span>{m.content}</span>
                 </div>
               </div>
@@ -1223,42 +1163,37 @@ messages: history,
           if (m.turnLimitReached || (m.status === 'error' && m.content?.toLowerCase().includes('turn limit reached'))) {
             return (
               <div key={m.id} className="chat-message-item w-full max-w-xl self-start">
-                <div className="p-4 rounded-xl border border-[#ef2cc1]/30 bg-[#070724] space-y-3 shadow-lg shadow-[#ef2cc1]/5">
+                <div className="p-4 sm:p-5 rounded-lg bg-card border border-hairline space-y-3">
                   <div className="flex items-start gap-2.5">
-                    <div className="w-7 h-7 rounded bg-[#ef2cc1]/20 flex items-center justify-center text-[#ef2cc1] shrink-0 mt-0.5">
+                    <div className="w-7 h-7 rounded-full bg-action/10 flex items-center justify-center text-action shrink-0 mt-0.5">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                       </svg>
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold font-mono uppercase tracking-wider text-white">
-                        Execution Turn Budget Checkpoint ({m.rounds || 18} Turns)
+                      <h4 className="text-sm font-semibold text-ink">
+                        Turn limit reached ({m.rounds || 18} turns)
                       </h4>
-                      <p className="text-[11px] text-white/70 leading-relaxed mt-0.5">
-                        The agent completed repository analysis and formulated changes. Context & notes are preserved. Continue implementation with 1 tap.
+                      <p className="text-xs text-ink-soft leading-relaxed mt-0.5">
+                        The agent paused at its turn limit. Progress and context are saved. Continue the plan when you are ready.
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      onClick={() => handleSend(m.suggestedPrompt || 'Proceed with implementing and committing the planned changes now.', 'build')}
-                      disabled={isProcessing}
-                      className="py-2.5 px-4 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-95 text-white font-mono text-xs uppercase tracking-wider font-bold transition flex items-center gap-2 shadow-md shadow-[#ef2cc1]/20 cursor-pointer disabled:opacity-50"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                      </svg>
-                      ⚡ CONTINUE IMPLEMENTATION (1-TAP)
-                    </button>
-                    <button
-                      onClick={() => handleSend('Explain the planned modifications step by step before committing.', 'plan')}
-                      disabled={isProcessing}
-                      className="py-2 px-3 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 hover:text-white font-mono text-[11px] uppercase tracking-wider transition"
-                    >
-                      Review Plan First
-                    </button>
-                  </div>
+                  {m.resumePlan && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        onClick={() => handleSend(m.suggestedPrompt || 'Continue the approved plan.', { approvedPlan: m.resumePlan })}
+                        disabled={isProcessing}
+                        className="py-[11px] px-[22px] rounded-full bg-action text-on-action hover:bg-action-focus font-normal text-sm transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                        </svg>
+                        Continue the plan
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -1282,18 +1217,18 @@ messages: history,
                   remedy={err.remedy}
                   footnote="Your main branch was not changed. Agent work stays on its own branch."
                   diagnostics={rawDetails || undefined}
-                  actionLabel={needsKey ? 'OPEN SETTINGS' : 'RETRY'}
+                  actionLabel={needsKey ? 'Open settings' : 'Retry'}
                   onRetry={
                     needsKey
                       ? () => window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'settings' } }))
                       : canRetry
                       ? () => {
                           const lastUserMsg = [...messages].reverse().find((msg) => msg.sender === 'user');
-                          if (lastUserMsg) handleSend(lastUserMsg.content, executionMode);
+                          if (lastUserMsg) handleSend(lastUserMsg.content, { approvedPlan: lastUserMsg.approvedPlan });
                         }
                       : undefined
                   }
-                  secondaryLabel={canSwitchModel ? 'SWITCH MODEL' : undefined}
+                  secondaryLabel={canSwitchModel ? 'Switch model' : undefined}
                   onSecondary={canSwitchModel ? () => setIsModelPickerOpen(true) : undefined}
                   onDismiss={() => {
                     setMessages((prev) => prev.filter((msg) => msg.id !== m.id));
@@ -1318,22 +1253,17 @@ messages: history,
               className={`chat-message-item flex flex-col ${m.sender === 'user' ? 'items-end' : 'items-start'}`}
             >
               {/* Message Meta & Copy Button */}
-              <div className="flex items-center gap-2 mb-1 text-[10px] text-white/40 font-mono uppercase tracking-wider">
+              <div className="flex items-center gap-2 mb-1 text-xs text-ink-muted">
                 <span>{m.sender === 'user' ? 'You' : 'GoCodar AI'}</span>
                 <span>•</span>
                 <span>{m.timestamp}</span>
-                {m.mode && (
-                  <span className={`px-1.5 py-0.2 rounded font-semibold ${m.mode === 'plan' ? 'bg-[#c8f6f9]/20 text-[#c8f6f9]' : 'bg-[#ef2cc1]/20 text-[#ef2cc1]'}`}>
-                    {m.mode}
-                  </span>
-                )}
                 <button
                   onClick={() => handleCopyText(m.id, m.content)}
-                  className="ml-1 p-0.5 text-white/40 hover:text-white transition flex items-center gap-1"
+                  className="ml-1 p-0.5 text-ink-muted hover:text-ink transition flex items-center gap-1"
                   title="Copy text"
                 >
                   {copiedMsgId === m.id ? (
-                    <span className="text-[#c8f6f9] font-mono text-[10px]">COPIED</span>
+                    <span className="text-success text-xs">Copied</span>
                   ) : (
                     <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -1348,18 +1278,18 @@ messages: history,
                 onTouchEnd={handleTouchEnd}
                 onMouseDown={() => handleTouchStart(m.id, m.content)}
                 onMouseUp={handleTouchEnd}
-                className={`max-w-[90%] sm:max-w-[80%] p-4 rounded-xl text-xs leading-relaxed select-text cursor-pointer relative group ${
+                className={`max-w-[90%] sm:max-w-[80%] text-sm leading-relaxed select-text cursor-pointer relative group ${
                   m.sender === 'user'
-                    ? 'bg-gradient-to-br from-[#121334] to-[#070724] border border-[#ef2cc1]/30 text-white rounded-br-none shadow-md font-sans'
+                    ? 'px-4 py-3 rounded-lg bg-parchment text-ink'
                     : m.status === 'stopped'
-                    ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300 rounded-bl-none font-mono'
-                    : 'bg-[#070724] border border-white/10 text-white/90 rounded-bl-none shadow-md font-mono'
+                    ? 'text-ink-soft'
+                    : 'text-ink'
                 }`}
               >
                 {/* Active Skill Persona Badge */}
                 {m.persona && (
                   <div className="mb-2 flex items-center gap-1.5">
-                    <span className="text-xs px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[#c8f6f9] font-mono flex items-center gap-1 uppercase tracking-wider text-[10px]">
+                    <span className="text-xs px-2.5 py-1 rounded-full bg-parchment text-action font-semibold flex items-center gap-1">
                       <span className="text-base">{m.persona.icon}</span>
                       <span>{m.persona.title}</span>
                     </span>
@@ -1368,10 +1298,10 @@ messages: history,
 
                 {/* Status line: the run happens in the background. The full log opens on tap. */}
                 {m.sender === 'agent' && (m.status === 'thinking' || (m.tools && m.tools.length > 0)) && (
-                  <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] text-white/70">
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink-muted">
                     <span className="truncate flex items-center gap-2 min-w-0">
                       {m.status === 'thinking' && (
-                        <svg className="w-3 h-3 animate-spin text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className="w-3 h-3 animate-spin text-action shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                         </svg>
                       )}
@@ -1386,7 +1316,7 @@ messages: history,
                         e.stopPropagation();
                         toggleLog(m.id);
                       }}
-                      className="shrink-0 px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] uppercase tracking-wider text-white/70 hover:text-white transition"
+                      className="shrink-0 px-2.5 py-1 rounded-full border border-action text-action bg-transparent text-xs transition"
                     >
                       {openLogIds.has(m.id) ? 'Hide log' : 'Show log'}
                     </button>
@@ -1395,33 +1325,33 @@ messages: history,
 
                 {/* Tool Activity Timeline (part of the log) */}
                 {openLogIds.has(m.id) && m.tools && m.tools.length > 0 && (
-                  <div className="mb-3 space-y-1.5 p-2.5 rounded bg-[#010120] border border-white/10 text-[11px]">
-                    <div className="text-white/40 font-mono text-[10px] uppercase tracking-wider mb-1">
-                      AGENT SKILL EXECUTION
+                  <div className="mb-3 space-y-2 p-3 rounded-lg bg-card border border-hairline text-xs">
+                    <div className="text-ink-muted font-semibold mb-1">
+                      Agent steps
                     </div>
                     {m.tools.map((t: ToolActivity) => (
-                      <div key={t.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                      <div key={t.id} className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2 truncate">
                           {t.status === 'running' && (
-                            <svg className="w-3 h-3 animate-spin text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg className="w-3 h-3 animate-spin text-action shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                             </svg>
                           )}
                           {t.status === 'done' && (
-                            <svg className="w-3 h-3 text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg className="w-3 h-3 text-success shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                             </svg>
                           )}
                           {t.status === 'error' && (
-                            <svg className="w-3 h-3 text-rose-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg className="w-3 h-3 text-danger shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
                             </svg>
                           )}
-                          <span className="text-[#c8f6f9] font-semibold">{t.tool}</span>
-                          {t.args?.path && <span className="text-white/60 truncate">{t.args.path}</span>}
-                          {t.args?.query && <span className="text-white/60 truncate">"{t.args.query}"</span>}
+                          <span className="font-mono font-semibold text-ink">{t.tool}</span>
+                          {t.args?.path && <span className="font-mono text-ink-muted truncate">{t.args.path}</span>}
+                          {t.args?.query && <span className="text-ink-muted truncate">&ldquo;{t.args.query}&rdquo;</span>}
                         </div>
-                        <span className={`text-[10px] uppercase font-mono tracking-wider ${t.status === 'done' ? 'text-[#c8f6f9]' : t.status === 'error' ? 'text-rose-400' : 'text-[#ef2cc1] animate-pulse'}`}>
+                        <span className={`text-xs px-2 py-0.5 rounded-full bg-parchment shrink-0 ${t.status === 'done' ? 'text-success' : t.status === 'error' ? 'text-danger' : 'text-action animate-pulse'}`}>
                           {t.status}
                         </span>
                       </div>
@@ -1436,126 +1366,179 @@ messages: history,
                   </div>
                 )}
                 {m.status === 'needs_input' && (
-                  <div className="mt-2 text-[10px] text-[#c8f6f9] font-mono uppercase tracking-wider">
+                  <div className="mt-2 text-xs font-semibold text-action">
                     Waiting for your answer. Reply below.
                   </div>
                 )}
 
-                {/* Implementation Plan */}
-                {m.planSteps && m.planSteps.length > 0 && (
-                  <div className="mt-4 pt-3 border-t border-white/10 flex flex-col gap-3">
-                    <div className="flex items-center justify-between">
-                      <div className="text-white font-mono text-[11px] uppercase tracking-wider font-semibold flex items-center gap-1.5">
-                        <svg className="w-4 h-4 text-[#ef2cc1]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                {/* Proposed plan: waiting for approval. Nothing is written until the user approves. */}
+                {m.plan && (
+                  <div className="mt-4 p-4 rounded-lg bg-card border border-hairline flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-sm font-semibold text-ink flex items-center gap-1.5">
+                        <svg className="w-4 h-4 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
                         </svg>
-                        IMPLEMENTATION PLAN TASKS ({m.planSteps.length})
+                        Proposed plan
                       </div>
                       {m.planApproved && (
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-[#c8f6f9]/20 text-[#c8f6f9] border border-[#c8f6f9]/30 font-mono uppercase tracking-wider">
-                          APPROVED & EXECUTING
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-parchment text-success">
+                          Approved
                         </span>
                       )}
                     </div>
 
-                    <div className="space-y-1.5 p-2 rounded bg-[#010120] border border-white/10">
+                    <div className="p-3 rounded-lg bg-parchment flex flex-col gap-3">
+                      <div>
+                        <div className="text-sm text-ink font-semibold">{m.plan.title}</div>
+                        {m.plan.summary && <p className="text-xs text-ink-soft mt-1 leading-relaxed">{m.plan.summary}</p>}
+                      </div>
+
+                      <ol className="space-y-2 text-xs text-ink-soft list-decimal pl-5 marker:text-ink-muted marker:font-semibold">
+                        {m.plan.steps.map((step: string, sIdx: number) => (
+                          <li key={sIdx} className="leading-snug">{step}</li>
+                        ))}
+                      </ol>
+
+                      {m.plan.files.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <div className="text-xs font-semibold text-ink-muted">Files</div>
+                          <ul className="flex flex-col gap-0.5">
+                            {m.plan.files.map((f: string, fIdx: number) => (
+                              <li key={fIdx} className="font-mono text-xs text-ink-soft break-all">{f}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {m.plan.verification.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <div className="text-xs font-semibold text-ink-muted">Verification</div>
+                          <ul className="list-disc pl-5 text-xs text-ink-soft">
+                            {m.plan.verification.map((v: string, vIdx: number) => (
+                              <li key={vIdx}>{v}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+
+                    {!m.planApproved && (
+                      <>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isProcessing || !m.plan) return;
+                            setMessages((prev) =>
+                              prev.map((msg) => (msg.id === m.id ? { ...msg, planApproved: true } : msg))
+                            );
+                            handleSend('Approved. Implement the plan.', { approvedPlan: m.plan });
+                          }}
+                          disabled={isProcessing}
+                          className="w-full py-[11px] px-[22px] rounded-full bg-action text-on-action hover:bg-action-focus font-normal text-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                          Approve and run plan
+                        </button>
+                        <p className="text-xs text-ink-muted">Or reply below with changes to revise the plan.</p>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Execution progress for an approved plan */}
+                {m.planSteps && m.planSteps.length > 0 && (
+                  <div className="mt-4 p-4 rounded-lg bg-card border border-hairline flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="text-sm font-semibold text-ink flex items-center gap-1.5">
+                        <svg className="w-4 h-4 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                        </svg>
+                        Progress ({m.planSteps.length} steps)
+                      </div>
+                      {m.planApproved && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-parchment text-action">
+                          Approved, running
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 p-2 rounded-lg bg-parchment">
                       {m.planSteps.map((step: PlanStep, sIdx: number) => (
-                        <div key={step.id || sIdx} className="flex items-start gap-2 text-[11px] font-mono py-1 px-1.5 rounded hover:bg-white/5 transition">
-                          <span className="text-[#fc4c02] font-bold shrink-0">{sIdx + 1}.</span>
-                          <span className="text-white/80 leading-snug flex-1">{step.description}</span>
-                          <span className="text-[10px] uppercase font-mono tracking-wider shrink-0">
+                        <div key={step.id || sIdx} className="flex items-start gap-2 text-xs py-1.5 px-2 rounded-md hover:bg-canvas transition">
+                          <span className="text-ink-muted font-semibold shrink-0">{sIdx + 1}.</span>
+                          <span className="text-ink-soft leading-snug flex-1">{step.description}</span>
+                          <span className="shrink-0">
                             {step.status === 'completed' ? (
-                              <span className="text-[#c8f6f9] font-medium">DONE</span>
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-canvas text-success">Done</span>
                             ) : step.status === 'in_progress' ? (
-                              <span className="text-[#ef2cc1] font-medium animate-pulse">RUNNING</span>
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-canvas text-action animate-pulse">Running</span>
                             ) : (
-                              <span className="text-white/40">PENDING</span>
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-canvas text-ink-muted">Pending</span>
                             )}
                           </span>
                         </div>
                       ))}
                     </div>
 
-                    {!m.planApproved && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMessages((prev) =>
-                            prev.map((msg) =>
-                              msg.id === m.id ? { ...msg, planApproved: true } : msg
-                            )
-                          );
-                          setExecutionMode('build');
-
-                          const taskInstructions = (m.planSteps || []).map((s: PlanStep, i: number) => `${i + 1}. ${s.description}`).join('\n');
-                          const buildPrompt = `Execute the approved implementation plan tasks:\n${taskInstructions}`;
-                          handleSend(buildPrompt, 'build');
-                        }}
-                        className="w-full py-2.5 px-4 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono text-[11px] font-semibold uppercase tracking-wider shadow-lg shadow-[#ef2cc1]/20 transition flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        APPROVE & EXECUTE PLAN
-                      </button>
-                    )}
                   </div>
                 )}
 
                 {/* Inline Diff & 1-Tap Merge Card */}
                 {m.mergeInfo && (
-                  <div className={`mt-3 p-3.5 rounded border transition ${
+                  <div className={`mt-3 p-4 rounded-lg bg-card border transition ${
                     m.mergeInfo.status === 'merged'
-                      ? 'bg-emerald-950/20 border-emerald-500/30'
+                      ? 'border-success'
                       : m.mergeInfo.status === 'discarded'
-                      ? 'bg-white/5 border-white/10 opacity-75'
-                      : 'bg-[#010120] border-[#c8f6f9]/40 shadow-lg'
+                      ? 'border-hairline opacity-75'
+                      : 'border-action'
                   }`}>
-                    <div className="flex items-center justify-between text-[11px] mb-2 font-mono">
-                      <div className="font-semibold flex items-center gap-1.5 uppercase tracking-wider text-[10px]">
+                    <div className="flex items-center justify-between gap-2 text-xs mb-2">
+                      <div className="font-semibold flex items-center gap-1.5">
                         {m.mergeInfo.status === 'merged' ? (
-                          <span className="text-[#c8f6f9] flex items-center gap-1">
+                          <span className="text-success flex items-center gap-1">
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                             </svg>
-                            CHANGES MERGED
+                            Changes merged
                           </span>
                         ) : m.mergeInfo.status === 'discarded' ? (
-                          <span className="text-white/40 flex items-center gap-1">
+                          <span className="text-ink-muted flex items-center gap-1">
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                             </svg>
-                            CHANGES DISCARDED
+                            Changes discarded
                           </span>
                         ) : (
-                          <span className="text-[#c8f6f9] flex items-center gap-1">
+                          <span className="text-action flex items-center gap-1">
                             <svg className="w-3.5 h-3.5 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
                             </svg>
-                            READY TO MERGE
+                            Ready to merge
                           </span>
                         )}
                       </div>
-                      <span className="text-white/50 font-mono text-[10px] truncate max-w-[160px]" title={`${m.mergeInfo.agentBranch} ➔ ${m.mergeInfo.baseBranch}`}>
+                      <span className="text-ink-muted font-mono text-xs truncate max-w-[160px]" title={`${m.mergeInfo.agentBranch} ➔ ${m.mergeInfo.baseBranch}`}>
                         {m.mergeInfo.agentBranch} ➔ {m.mergeInfo.baseBranch}
                       </span>
                     </div>
 
                     {/* Diff Stats Chips */}
-                    <div className="flex items-center gap-2 text-[10px] font-mono mb-2.5">
+                    <div className="flex items-center gap-2 text-xs mb-3">
                       {typeof m.mergeInfo.filesChanged === 'number' && (
-                        <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-white/70">
-                          {m.mergeInfo.filesChanged} FILE{m.mergeInfo.filesChanged === 1 ? '' : 'S'}
+                        <span className="px-2.5 py-0.5 rounded-full bg-parchment text-ink-soft">
+                          {m.mergeInfo.filesChanged} {m.mergeInfo.filesChanged === 1 ? 'file' : 'files'}
                         </span>
                       )}
                       {typeof m.mergeInfo.additions === 'number' && m.mergeInfo.additions > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#c8f6f9]/20 text-[#c8f6f9] border border-[#c8f6f9]/30">
+                        <span className="px-2.5 py-0.5 rounded-full bg-parchment text-success">
                           +{m.mergeInfo.additions}
                         </span>
                       )}
                       {typeof m.mergeInfo.deletions === 'number' && m.mergeInfo.deletions > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                        <span className="px-2.5 py-0.5 rounded-full bg-parchment text-ink-muted">
                           -{m.mergeInfo.deletions}
                         </span>
                       )}
@@ -1568,7 +1551,7 @@ messages: history,
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="mb-2 block text-center py-2 px-3 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[#c8f6f9] text-[11px] font-mono uppercase tracking-wider transition"
+                    className="mb-2 block text-center py-[11px] px-[22px] rounded-full border border-action text-action bg-transparent text-sm transition"
                   >
                     View diff on GitHub
                   </a>
@@ -1580,21 +1563,31 @@ messages: history,
                             e.stopPropagation();
                             handleInlineMerge(m.id, m.mergeInfo!.agentBranch, m.mergeInfo!.baseBranch);
                           }}
-                          className="flex-1 py-2 px-3 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono uppercase tracking-wider text-[11px] shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 py-[11px] px-[22px] rounded-full bg-action text-on-action hover:bg-action-focus font-normal text-sm transition flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                           </svg>
-                          APPROVE & MERGE
+                          Approve and merge
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'git' } }));
+                          }}
+                          className="py-[11px] px-[22px] rounded-full border border-action text-action bg-transparent text-sm transition cursor-pointer"
+                        >
+                          Review changes
                         </button>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             handleInlineDiscard(m.id, m.mergeInfo!.agentBranch);
                           }}
-                          className="py-2 px-3 rounded bg-white/5 hover:bg-rose-500/20 text-white/50 hover:text-rose-400 border border-white/10 text-[11px] font-mono uppercase tracking-wider transition cursor-pointer"
+                          className="py-[11px] px-[22px] rounded-full border border-hairline bg-transparent text-ink-soft hover:text-ink text-sm transition cursor-pointer"
                         >
-                          DISCARD
+                          Discard
                         </button>
                       </div>
                     )}
@@ -1609,29 +1602,25 @@ messages: history,
         {messages.length <= 1 && (
           <div className="my-6">
             <EmptyState
-              eyebrow="READY TO DEVELOP"
-              title="What would you like to build today?"
-              description="Select a starter workflow or enter your objective below. GoCodar plans, codes, and verifies changes autonomously."
+              eyebrow="Ready"
+              title="What would you like to do?"
+              description="Ask about the code, review the last run, or propose a change. Changes always come back as a plan for your approval first."
               suggestions={[
                 {
-                  label: 'Together.ai Redesign',
-                  prompt: 'Refactor our components with Together.ai design tokens: obsidian dark palette, hairline borders, and monospace labels.',
+                  label: 'Explain the project',
+                  prompt: 'Explain how this project is structured and where the main logic lives.',
                 },
                 {
-                  label: 'Fix Error Handling',
-                  prompt: 'Audit and harden all API routes with try-catch guards, typed error responses, and diagnostic recovery.',
+                  label: 'Review the last run',
+                  prompt: 'Summarize what the last agent run changed and whether it looks safe to merge.',
                 },
                 {
-                  label: 'Build Verification Plan',
-                  prompt: 'Formulate a 4-step implementation plan for serverless project verification and automated PR merge.',
-                },
-                {
-                  label: 'Optimize Mobile UX',
-                  prompt: 'Polish the mobile editor experience with bottom navigation, Lenis smooth scrolling, and responsive touch targets.',
+                  label: 'Propose a small change',
+                  prompt: 'Propose one small, low-risk improvement to this project. Show me the plan before writing anything.',
                 },
               ]}
               onSelectSuggestion={(prompt) => {
-                setInput(prompt);
+                handleSend(prompt);
               }}
             />
           </div>
@@ -1639,8 +1628,8 @@ messages: history,
 
         {/* Alerts: offered once, on the first run. Without it, finished work and questions are easy to miss. */}
         {showAlertsPrompt && (
-          <div className="rounded border border-[#c8f6f9]/20 bg-[#070724] p-3 flex items-center justify-between gap-3 font-mono text-[11px]">
-            <span className="text-white/80">Turn on alerts to hear when the agent finishes or needs your answer.</span>
+          <div className="rounded-lg bg-card border border-hairline p-3 flex items-center justify-between gap-3 text-xs">
+            <span className="text-ink-soft">Turn on alerts to hear when the agent finishes or needs your answer.</span>
             <div className="flex gap-2 shrink-0">
               <button
                 onClick={async () => {
@@ -1648,7 +1637,7 @@ messages: history,
                   setShowAlertsPrompt(false);
                   showToast(ok ? 'Alerts are on' : 'Alerts are not enabled on this device');
                 }}
-                className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-white text-[10px] uppercase tracking-wider font-semibold transition"
+                className="px-4 py-1.5 rounded-full bg-action text-on-action hover:bg-action-focus font-normal text-xs transition"
               >
                 Turn on
               </button>
@@ -1657,7 +1646,7 @@ messages: history,
                   localStorage.setItem('gocodar_alerts_dismissed', '1');
                   setShowAlertsPrompt(false);
                 }}
-                className="px-3 py-1.5 rounded text-white/60 hover:text-white text-[10px] uppercase tracking-wider transition"
+                className="px-4 py-1.5 rounded-full text-ink-muted hover:text-ink text-xs transition"
               >
                 Not now
               </button>
@@ -1667,41 +1656,34 @@ messages: history,
 
         {/* Live Processing Indicator with Persona Banner */}
         {isProcessing && (
-          <div className="rounded bg-[#070724] border border-white/15 overflow-hidden shadow-xl">
-            {/* Scanning progress bar */}
-            <div className="h-0.5 bg-white/5 relative overflow-hidden">
-              <div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-[#ef2cc1] to-transparent animate-scan-bar" />
+          <div className="rounded-lg bg-card border border-hairline overflow-hidden">
+            {/* Progress bar */}
+            <div className="h-0.5 bg-parchment relative overflow-hidden">
+              <div className="absolute inset-y-0 w-1/3 bg-action animate-scan-bar" />
             </div>
 
-            <div className="p-3.5 space-y-2.5">
+            <div className="p-4 space-y-3">
               {/* Persona badge with bouncing dots */}
               {activePersona && (
-                <div className="flex items-center gap-2.5 px-3 py-2 rounded bg-white/5 border border-white/10 text-[#c8f6f9] text-xs font-mono uppercase tracking-wider">
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-full bg-parchment text-action text-xs font-semibold">
                   <span className="text-base leading-none">{activePersona.icon}</span>
                   <span>{activePersona.title}</span>
                   <span className="flex items-center gap-0.5 ml-auto">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#ef2cc1] animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#ef2cc1] animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#ef2cc1] animate-bounce" style={{ animationDelay: '300ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-action animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-action animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-action animate-bounce" style={{ animationDelay: '300ms' }} />
                   </span>
                 </div>
               )}
 
               {/* Current tool status + stop */}
-              <div className="flex items-center justify-between gap-3 font-mono text-[11px]">
+              <div className="flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  <svg className="w-3.5 h-3.5 animate-spin text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-3.5 h-3.5 animate-spin text-action shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
-                  <span className="truncate text-white/80">{activeToolStatus || 'Agent streaming...'}</span>
+                  <span className="truncate text-ink-soft">{activeToolStatus || 'Agent streaming...'}</span>
                 </div>
-                <button
-                  onClick={handleStopProcess}
-                  className="px-3 py-1.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-[10px] uppercase tracking-wider font-semibold transition flex items-center gap-1.5 shrink-0"
-                >
-                  <span className="w-2 h-2 bg-rose-400 rounded-sm" />
-                  STOP
-                </button>
               </div>
             </div>
           </div>
@@ -1711,7 +1693,7 @@ messages: history,
       </div>
 
       {/* Message Input Box - Together.ai Obsidian Dock */}
-      <div className="p-3 sm:p-4 bg-[#070724] border-t border-white/10 space-y-2">
+      <div className="p-3 sm:p-4 bg-parchment border-t border-hairline space-y-2">
         {isFreeModelId(activeSession.model || '', undefined) && (
           <FreeModelNotice className="!py-2" />
         )}
@@ -1723,7 +1705,7 @@ messages: history,
           className="flex items-center gap-2"
         >
           <label htmlFor="agent-prompt" className="sr-only">
-            {executionMode === 'plan' ? 'Describe what to plan' : 'Enter build instructions'}
+            {composerHint}
           </label>
           <input
             id="agent-prompt"
@@ -1731,30 +1713,26 @@ messages: history,
             autoComplete="off"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              executionMode === 'plan'
-                ? 'Describe what to plan…'
-                : 'Describe what to build…'
-            }
-            className="flex-1 min-h-[44px] px-4 py-3 rounded bg-[#010120] border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition font-mono"
+            placeholder={composerHint}
+            className="flex-1 min-h-[44px] px-4 py-3 rounded-full bg-canvas border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-action transition"
           />
           {isProcessing ? (
             <button
               type="button"
               onClick={handleStopProcess}
-              className="px-4 py-3 rounded bg-rose-500 hover:bg-rose-400 text-white font-mono text-xs uppercase tracking-wider font-semibold transition shadow-md shrink-0 flex items-center gap-1.5"
-              title="Stop active agent process"
+              className="py-[11px] px-[22px] rounded-full border border-hairline bg-transparent text-ink hover:bg-canvas font-normal text-sm transition shrink-0 flex items-center gap-1.5"
+              title="Stop the agent"
             >
-              <span className="w-2 h-2 bg-white rounded-sm" />
-              STOP
+              <span className="w-2 h-2 bg-ink rounded-sm" />
+              Stop
             </button>
           ) : (
             <button
               type="submit"
               disabled={!input.trim()}
-              className="px-5 py-3 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 disabled:opacity-30 text-white font-mono text-xs uppercase tracking-wider font-semibold transition shadow-md shadow-[#ef2cc1]/20 shrink-0 flex items-center gap-1.5"
+              className="py-[11px] px-[22px] rounded-full bg-action text-on-action hover:bg-action-focus disabled:opacity-30 font-normal text-sm transition shrink-0 flex items-center gap-1.5"
             >
-              <span>SEND</span>
+              <span>Send</span>
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
               </svg>

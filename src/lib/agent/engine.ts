@@ -4,7 +4,7 @@ import path from 'path';
 import { resolveModel, isOpenAICompatible, OPENAI_COMPATIBLE_ENDPOINTS } from '@/lib/ai/defaults';
 import { runCommand } from '@/lib/sandbox/runner';
 import { openAiCompatParams, anthropicParams, fetchModel } from '@/lib/ai/request-params';
-import { classifyIntent, type Intent } from '@/lib/agent/intent';
+import { parsePlanInput, formatPlanForPrompt, type AgentPlan } from '@/lib/agent/plan';
 import { getPlatformAdminClient } from '@/lib/supabase/platform-client';
 import { verifyProjectBuild, tail, vrStageLabel, VerificationResult } from '@/lib/sandbox/project-verifier';
 import { enqueueVerificationJob } from '@/lib/sandbox/verification-queue';
@@ -22,6 +22,36 @@ function safeLocalPathOrNull(relative: string): string | null {
 // ── Tool Definitions (OpenAI function calling format) ─────────────────────────
 
 const AGENT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'create_plan',
+      description: 'Propose the changes for a request that modifies the repository. Call it once, after you have read the files involved. The user reviews the plan, and nothing is written until they approve it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Short name for the change, e.g. "Add dark mode toggle".' },
+          summary: { type: 'string', description: 'One or two sentences on what changes and why.' },
+          steps: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Ordered, concrete implementation steps, e.g. "Update src/App.tsx to render the header".',
+          },
+          files: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Repository paths that will be created or changed.',
+          },
+          verification: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'How to confirm the change works.',
+          },
+        },
+        required: ['title', 'summary', 'steps'],
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -114,9 +144,11 @@ const AGENT_TOOLS = [
 
 // ── Skill Persona Detector ───────────────────────────────────────────────────
 
-// Tools that never mutate the repository. Plan mode restricts the worker to these.
-// ask_user does not touch the repository, so question and plan runs may use it too.
-const READ_ONLY_TOOL_NAMES = new Set(['read_file', 'list_files', 'search_code', 'ask_user']);
+// Before approval the agent can read, ask, and propose a plan. It cannot write.
+const DISCUSS_TOOL_NAMES = new Set(['read_file', 'list_files', 'search_code', 'ask_user', 'create_plan']);
+// After approval the agent can read, ask, and write. It cannot create new plans.
+const EXECUTE_TOOL_NAMES = new Set(['read_file', 'list_files', 'search_code', 'ask_user', 'write_file', 'create_file']);
+const DISCUSS_MAX_ROUNDS = 12;
 
 function detectSkillPersona(prompt: string, lastPath?: string): { name: string; title: string; icon: string } {
   const p = (prompt + ' ' + (lastPath || '')).toLowerCase();
@@ -402,7 +434,7 @@ async function executeTool(
     case 'write_file':
     case 'create_file': {
       if (!opts.allowWrite) {
-        return 'Blocked: PLAN MODE is read-only. Record this change as a step in the implementation plan instead of writing it.';
+        return 'Blocked: writes need an approved plan. Propose the change with create_plan instead.';
       }
       if (!args.path || typeof args.content !== 'string' || !args.content.trim()) {
         return 'Error: path and non-empty content are required.';
@@ -610,6 +642,216 @@ async function parseAndAutoStageCodeBlocks(
 }
 
 
+// ── Discussion phase (before the user approves anything) ─────────────────────────
+// One agent, one thread, read-only tools. It ends in one of three ways:
+//   - a text answer (questions, explanations, reviews)
+//   - ask_user: it needs one fact from the user, and the run pauses
+//   - create_plan: it proposes changes, and the run waits for approval. Nothing is written here.
+
+interface ModelReply {
+  text: string;
+  toolCalls: Array<{ id: string; name: string; args: Record<string, any> }>;
+  assistant: any;
+}
+
+interface DiscussInput {
+  runId: string;
+  provider: string;
+  model?: string;
+  apiKey: string;
+  repo: string;
+  branch: string;
+  githubToken?: string;
+  githubUsername: string | null;
+  system: string;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  emit: (event: object) => void;
+}
+
+async function streamText(emit: (event: object) => void, text: string): Promise<void> {
+  const words = text.split(' ');
+  for (let i = 0; i < words.length; i++) {
+    emit({ type: 'chunk', content: (i > 0 ? ' ' : '') + words[i] });
+    await new Promise((r) => setTimeout(r, 6));
+  }
+}
+
+async function sendDiscussRequest(input: DiscussInput, thread: any[], isOpenAi: boolean, model: string): Promise<any> {
+  const tools = AGENT_TOOLS.filter((t) => DISCUSS_TOOL_NAMES.has(t.function.name));
+  let lastError = 'unknown error';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = isOpenAi
+      ? await fetchModel(OPENAI_COMPATIBLE_ENDPOINTS[input.provider] || OPENAI_COMPATIBLE_ENDPOINTS.openrouter, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${input.apiKey}`,
+            'Content-Type': 'application/json',
+            ...(input.provider === 'openrouter' ? { 'HTTP-Referer': 'https://gocodar.dev', 'X-Title': 'GoCodar IDE' } : {}),
+          },
+          body: JSON.stringify({
+            model,
+            messages: thread,
+            tools,
+            tool_choice: 'auto',
+            ...openAiCompatParams(input.provider, model),
+          }),
+        })
+      : await fetchModel('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'x-api-key': input.apiKey,
+            'anthropic-version': '2023-06-01',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            system: input.system,
+            messages: thread,
+            tools: tools.map((t: any) => ({
+              name: t.function.name,
+              description: t.function.description,
+              input_schema: t.function.parameters,
+            })),
+            ...anthropicParams(model),
+          }),
+        });
+
+    const raw = await res.text();
+    let data: any = {};
+    try {
+      data = JSON.parse(raw);
+    } catch {}
+    const errMsg = !res.ok
+      ? String(data?.error?.message || data?.error || raw || `HTTP ${res.status}`)
+      : data?.error
+        ? String(data.error?.message || JSON.stringify(data.error))
+        : '';
+    if (!errMsg) return data;
+
+    lastError = errMsg;
+    const transient = res.status >= 500 || /upstream|overloaded|temporar|server error/i.test(errMsg);
+    if (!transient) break;
+    await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+  }
+  throw new Error(`Model error: ${lastError.slice(0, 500)}`);
+}
+
+function parseDiscussReply(data: any, isOpenAi: boolean): ModelReply {
+  if (isOpenAi) {
+    const message = data?.choices?.[0]?.message;
+    if (!message) throw new Error('No response choice returned from AI model.');
+    const toolCalls = (message.tool_calls || []).map((tc: any) => {
+      let args: Record<string, any> = {};
+      try {
+        args = JSON.parse(tc.function?.arguments || '{}');
+      } catch {}
+      return { id: String(tc.id || ''), name: String(tc.function?.name || ''), args };
+    });
+    return { text: cleanModelOutput(String(message.content || '')), toolCalls, assistant: message };
+  }
+  const blocks: any[] = Array.isArray(data?.content) ? data.content : [];
+  if (blocks.length === 0) throw new Error('No response content returned from AI model.');
+  const text = cleanModelOutput(blocks.filter((b) => b.type === 'text').map((b) => b.text || '').join(''));
+  const toolCalls = blocks
+    .filter((b) => b.type === 'tool_use')
+    .map((b) => ({ id: String(b.id || ''), name: String(b.name || ''), args: (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, any> }));
+  return { text, toolCalls, assistant: { role: 'assistant', content: blocks } };
+}
+
+function appendToolResults(thread: any[], isOpenAi: boolean, results: Array<{ id: string; content: string }>): void {
+  if (isOpenAi) {
+    for (const r of results) thread.push({ role: 'tool', tool_call_id: r.id, content: r.content });
+  } else {
+    thread.push({
+      role: 'user',
+      content: results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: r.content })),
+    });
+  }
+}
+
+async function runDiscussion(input: DiscussInput): Promise<void> {
+  const isOpenAi = isOpenAICompatible(input.provider);
+  const model = resolveModel(input.provider, input.model);
+  const emit = input.emit;
+  const notify = (kind: 'run_completed' | 'attention' | 'run_failed', title: string, detail: string) =>
+    notifyUser(input.githubUsername ?? '', {
+      type: kind,
+      title,
+      body: `${input.repo ? `${input.repo}: ` : ''}${detail}`.slice(0, 200),
+      url: '/app',
+      tag: 'gocodar-run',
+    });
+  const thread: any[] = isOpenAi ? [{ role: 'system', content: input.system }, ...input.history] : [...input.history];
+
+  emit({ type: 'run_info', phase: 'discuss', base_branch: input.branch, agent_branch: null, run_log_id: input.runId });
+
+  let spokeBefore = false;
+  for (let round = 1; round <= DISCUSS_MAX_ROUNDS; round++) {
+    const reply = parseDiscussReply(await sendDiscussRequest(input, thread, isOpenAi, model), isOpenAi);
+    thread.push(reply.assistant);
+
+    if (reply.text) {
+      if (spokeBefore) await streamText(emit, '\n\n');
+      await streamText(emit, reply.text);
+      spokeBefore = true;
+    }
+
+    if (reply.toolCalls.length === 0) {
+      if (!reply.text) throw new Error('AI model returned an empty response. Please try again or switch to a different model.');
+      emit({ type: 'done', content: reply.text });
+      await updateRunLog(input.runId, { status: 'completed', completion_summary: reply.text.slice(0, 4000), files_written: 0, rounds: round });
+      await notify('run_completed', 'Answer ready', reply.text.split('\n').find((l) => l.trim())?.trim().slice(0, 180) || 'Answer ready');
+      return;
+    }
+
+    const results: Array<{ id: string; content: string }> = [];
+    for (const tc of reply.toolCalls) {
+      if (tc.name === 'ask_user') {
+        const question = String(tc.args.question ?? '').trim().slice(0, 1500) || 'I need more information before I continue.';
+        emit({ type: 'needs_input', question });
+        await updateRunLog(input.runId, { status: 'needs_input', completion_summary: question.slice(0, 4000), rounds: round });
+        await notify('attention', 'Agent has a question', question.split('\n')[0].slice(0, 180));
+        return;
+      }
+
+      if (tc.name === 'create_plan') {
+        const plan = parsePlanInput(tc.args);
+        if (!plan) {
+          results.push({ id: tc.id, content: 'Error: create_plan needs a title, a summary, and at least one step. Call it again with all three.' });
+          continue;
+        }
+        const answer = reply.text || plan.summary || `Proposed plan: ${plan.title}`;
+        emit({ type: 'plan_ready', plan });
+        emit({ type: 'done', content: answer });
+        await updateRunLog(input.runId, { status: 'awaiting_approval', completion_summary: answer.slice(0, 4000), rounds: round });
+        await notify('attention', 'Plan ready for review', plan.title.slice(0, 180));
+        return;
+      }
+
+      emit({ type: 'tool_call', tool: tc.name, args: tc.args, id: tc.id });
+      let content: string;
+      try {
+        content = await executeTool(tc.name, tc.args, input.repo, input.branch, input.githubToken, {
+          allowWrite: false,
+          stage: () => {},
+        });
+        emit({ type: 'tool_result', tool: tc.name, id: tc.id, result: content });
+      } catch (err) {
+        const message = (err as Error).message || String(err);
+        content = `Error: ${message}`;
+        emit({ type: 'tool_error', tool: tc.name, id: tc.id, error: message });
+      }
+      results.push({ id: tc.id, content });
+    }
+    appendToolResults(thread, isOpenAi, results);
+  }
+
+  // Research limit reached without an answer or a plan. Say so instead of looping forever.
+  const notice = 'I stopped after several research steps without reaching an answer. Ask me a narrower question, or ask me to continue.';
+  emit({ type: 'done', content: notice });
+  await updateRunLog(input.runId, { status: 'completed', completion_summary: notice, files_written: 0, rounds: DISCUSS_MAX_ROUNDS });
+}
+
 /** Input for one agent run. Secrets are passed in already decrypted, and only in memory. */
 export interface AgentRunInput {
   runId: string;
@@ -622,9 +864,8 @@ export interface AgentRunInput {
   repo?: string;
   branch?: string;
   githubToken?: string;
-  mode?: string;
-  /** Set by the UI when the user clicked an action (approve, build). Otherwise the engine classifies the message. */
-  intent?: Intent;
+  /** Set only when the user approved a plan. Without it the run discusses and may propose a plan, but never writes. */
+  approvedPlan?: AgentPlan;
   emit: (event: object) => void;
   signal?: AbortSignal;
 }
@@ -648,7 +889,6 @@ export async function runAgent(input: AgentRunInput): Promise<void> {
   const model = input.model;
   const repo = input.repo;
   const branch = input.branch || 'main';
-  const mode = input.mode;
   const effectiveGithubToken = input.githubToken || undefined;
   const effectiveApiKey = input.apiKey.trim();
   const notifyRun = (kind: 'run_completed' | 'attention' | 'run_failed', title: string, detail: string) =>
@@ -662,11 +902,8 @@ export async function runAgent(input: AgentRunInput): Promise<void> {
 
   const lastUserPrompt = [...(clientMessages || [])].reverse().find((m: any) => m.role === 'user')?.content || '';
 
-  // Only do what was asked. A question is answered with read-only tools and nothing else: no plan,
-  // no tasks, no writes. A plan request stays read-only. Only an explicit build request can write.
-  const intent: Intent = input.intent ?? classifyIntent(lastUserPrompt);
-  const answerOnly = intent === 'question';
-  const executionMode: 'plan' | 'build' = intent === 'build' ? 'build' : 'plan';
+  // Writes happen only after the user approves a plan. The approved plan is the only thing that enables them.
+  const approvedPlan = input.approvedPlan;
 
   const normalizedModel = resolveModel(provider, model);
   const isOpenAiCompat = isOpenAICompatible(provider);
@@ -677,7 +914,9 @@ export async function runAgent(input: AgentRunInput): Promise<void> {
       let runLogId: string | null = null;
 
       try {
-        const specialist = compileSpecialistPrompt(lastUserPrompt);
+        const specialist = compileSpecialistPrompt(
+          approvedPlan ? `${approvedPlan.title} ${approvedPlan.summary} ${lastUserPrompt}` : lastUserPrompt
+        );
         const persona = specialist.persona;
 
         enqueue({ type: 'start' });
@@ -748,7 +987,49 @@ export async function runAgent(input: AgentRunInput): Promise<void> {
 
         const contextBlock = `${repo ? `You are attached to repository: ${repo} (branch: ${branch}).\n\n` : ''}${repoTree ? `Repository file tree:\n${repoTree}\n` : ''}${autoContext ? `\nKEY FILE CONTENTS (read by GoCodar so you don't need to re-read them):\n${autoContext}\n` : ''}${remoteMemory ? `\n${remoteMemory}\n` : ''}`;
 
-        const orchestratorSystem = `You are GoCodar's Orchestrator AI (${persona.title} ${persona.icon}). You are the planner. You NEVER do the work yourself - a separate Worker AI executes every change and commits it to GitHub. Your ONLY job is to assign work, one task at a time.
+        // ── Discussion (no approved plan yet): answer, ask, or propose a plan. Nothing here can write. ──
+        if (!approvedPlan) {
+          const discussSystem = `You are GoCodar's coding agent for the repository attached to this chat (${persona.title} ${persona.icon}). Decide what the user needs, then respond in the matching form:
+
+1. A question, explanation, or review: answer directly in plain prose. Use read_file, list_files, and search_code when the answer depends on the code. Do not call create_plan.
+2. A request to change the code (add, build, fix, refactor, rename, remove): read the files involved first, then call create_plan once. Put the proposed changes in the plan, not in your reply. Nothing is written until the user approves the plan.
+3. Information the repository cannot give you: call ask_user with one specific question, and include the options when there are some.
+
+Rules:
+- Never create a plan for a question. Never answer a change request without calling create_plan.
+- Plan steps are concrete and ordered, e.g. "Update src/App.tsx to render the header component".
+- Keep answers short. Plain prose. No markdown bold, no em dashes, no exclamation marks.
+- Do not narrate tool use. Do not claim that you have changed or committed anything.
+
+${specialist.instructions}
+
+${contextBlock}`;
+
+          await runDiscussion({
+            runId: input.runId,
+            provider,
+            model,
+            apiKey: effectiveApiKey,
+            repo: repo || '',
+            branch,
+            githubToken: effectiveGithubToken,
+            githubUsername: input.githubUsername,
+            system: discussSystem,
+            history: (clientMessages as any[])
+              .map((m: any): { role: 'user' | 'assistant'; content: string } => ({
+                role: m.role === 'assistant' ? 'assistant' : 'user',
+                content: m.content || '',
+              }))
+              .filter((m) => m.content.trim().length > 0),
+            emit: enqueue,
+          });
+          return;
+        }
+
+        // ── Execution (plan approved): a Worker carries out each step and commits it. ──
+        const planText = formatPlanForPrompt(approvedPlan);
+
+        const orchestratorSystem = `You are GoCodar's Orchestrator AI (${persona.title} ${persona.icon}). The user approved the plan below. A separate Worker AI carries out each step and commits it to GitHub. You never do the work yourself. Your only job is to decide whether more steps are needed or the work is finished.
 
 ${specialist.instructions}
 
@@ -756,58 +1037,38 @@ ${contextBlock}
 USER REQUEST:
 ${lastUserPrompt}
 
+APPROVED PLAN:
+${planText}
+
 Rules:
-- Turn 1:
-  ${executionMode === 'plan'
-    ? `In PLAN MODE: Inspect necessary files first. Output a PLAN with research tasks (up to 4 small tasks like "Read existing components" or "Inspect router config").`
-    : `In BUILD MODE: Output a PLAN with concrete implementation tasks (up to 6 small, actionable steps in dependency order - e.g. "Create src/components/Button.tsx", "Update src/App.tsx"). If the user provided an approved plan, follow its steps.`}
-- Later turns: the Worker's previous FEEDBACK appears in the conversation. Evaluate it, then assign the NEXT task, or finish.
-- IMPORTANT: when the Worker has READ files it will reply with a TASKS list (the concrete remaining work it derived from the file contents). KEEP that list - treat it as the authoritative task set. Assign tasks from it one at a time, starting with the first unfinished task, and do not declare DONE while it still has unfinished tasks.
-- In BUILD MODE: Only reply DONE when the Worker's latest FEEDBACK confirms real files were written/committed. If the Worker only READ files, assign an explicit "IMPLEMENT NOW ..." task instead of DONE. Never stop after reading files in BUILD mode.
-- In PLAN MODE: When all relevant files have been inspected, conclude with DONE whose value is the COMPLETE Implementation Plan formatted with:
-  # Implementation Plan
-  ## Proposed Changes
-  1. [Specific file action]
-  2. [Specific file action]
-  3. [Verification step]
-  DO NOT write code yet in PLAN MODE.
-- Reply with EXACTLY ONE line starting with a prefix:
-  PLAN: task1 | task2 | task3
-  TASK: <one specific task for the Worker, e.g. "Create src/components/Button.tsx with a primary variant">
-  DONE: <Implementation plan or accomplishment summary>
-- Never write code, never describe a plan at length outside of DONE, never output anything except the single prefixed line.`;
+- Later turns: the Worker's FEEDBACK appears in the conversation. If an approved step is still unfinished, assign it.
+- Reply DONE only when the Worker's latest FEEDBACK confirms that real files were written and committed for the plan.
+- Reply with EXACTLY ONE line starting with one of these prefixes:
+  TASK: <one specific task for the Worker>
+  DONE: <short summary of what changed>
+- Never write code. Never output anything except the single prefixed line.`;
 
-        // Question mode: a single read-only agent answers the question. No orchestrator, no tasks, no plan.
-        const answerSystem = `You are GoCodar's assistant for this project. Answer the user's question directly and completely.
-Read repository files with the read tools only when the answer needs them. Do NOT plan, do NOT propose changes, do NOT create tasks, and do NOT write, create, or commit anything. If the question does not need the repository, answer from general knowledge.
-
-${contextBlock}
-USER QUESTION:
-${lastUserPrompt}`;
-
-        const workerSystem = answerOnly ? answerSystem : `You are the Worker AI executing tasks for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose - you DO the work.
+        const workerSystem = `You are the Worker AI executing an approved plan for GoCodar. You perform exactly ONE task assigned by the Orchestrator AI. You do not plan, negotiate, or propose. You DO the work.
 
 ${specialist.instructions}
 
 ${contextBlock}
+APPROVED PLAN:
+${planText}
+
 CRITICAL EXECUTION RULES:
-1. When the task requires understanding existing code, read the relevant files FIRST with read_file / list_files / search_code.
-2. Apply changes with the write_file or create_file tools (they commit directly to GitHub). Always write complete files, never partial snippets.
-3. If tool calls are unavailable in BUILD MODE, output each file as a fenced code block whose first line is a comment with its path:
+1. Read the relevant files FIRST with read_file / list_files / search_code when you need their current content.
+2. Apply changes with write_file or create_file. They commit to GitHub. Always write complete files, never partial snippets.
+3. If tool calls are unavailable, output each file as a fenced code block whose first line is a comment with its path:
 \`\`\`typescript
 // path/to/file.tsx
 ...full code...
 \`\`\`
 4. When done, reply on a new line: FEEDBACK: <1-2 sentences on what you did and whether it succeeded or what blocked you>
-5. After you have READ files (used read_file / list_files / search_code):
-   - In BUILD MODE: You MUST immediately apply the changes with write_file/create_file in this working session. Reading without writing is a failed task. End your reply with concrete remaining TASKS.
-   - In PLAN MODE: End your reply with TASKS derived from your analysis so the Orchestrator can formulate the final plan.
+5. After you have read files, apply the changes in the same session. Reading without writing is a failed task. If you find work the approved plan missed, end your reply with TASKS listing it.
 6. Direct prose only. No markdown bold, no asterisks, no em dashes, no exclamation marks.
-7. In BUILD MODE: NEVER finish after only reading files. Once you have enough context, IMMEDIATELY apply the changes with write_file/create_file.
-8. TASKS items must be concrete actions.
-${executionMode === 'plan'
-? `PLAN MODE: You have NO write access (write_file/create_file are disabled). Investigate with read_file/list_files/search_code only. FEEDBACK reports findings and analysis; TASKS lists remaining research or proposed implementation steps.`
-: ''}`;
+7. Never finish after only reading files. Once you have enough context, apply the changes with write_file or create_file.
+8. TASKS items must be concrete actions.`;
 
         // ── One brain, two hats ─────────────────────────────────────────────────
         // BOTH roles (orchestrator + worker) run on the model/key the user connected
@@ -816,7 +1077,7 @@ ${executionMode === 'plan'
         // Branch-per-run: in build mode the agent works on a disposable
         // agent/<stamp> branch so the user's branch is never touched directly.
         let activeBranch = branch;
-        if (repo && effectiveGithubToken && executionMode === 'build') {
+        if (repo && effectiveGithubToken) {
           try {
             const agentBranch = await createAgentBranch(repo, branch, effectiveGithubToken);
             if (agentBranch) activeBranch = agentBranch;
@@ -837,7 +1098,7 @@ ${executionMode === 'plan'
         runLogId = createdRunLogId;
         await updateRunLog(runLogId, { agent_branch: activeBranch });
 
-        enqueue({ type: 'run_info', mode: executionMode, base_branch: branch, agent_branch: activeBranch, run_log_id: runLogId });
+        enqueue({ type: 'run_info', phase: 'execute', base_branch: branch, agent_branch: activeBranch, run_log_id: runLogId });
 
         const history: Array<{ role: 'user' | 'assistant'; content: string }> = (clientMessages as any[])
           .map(
@@ -850,19 +1111,11 @@ ${executionMode === 'plan'
 
         const MAX_ROUNDS = 18;
         let turn = 0;
-        let role: 'orchestrator' | 'worker' = answerOnly ? 'worker' : 'orchestrator';
+        // Execution starts with the Worker on the approved steps. The Orchestrator only decides when the work is done.
+        let role: 'orchestrator' | 'worker' = 'worker';
         let taskSet: string[] = [];
-        let pendingTasks: string[] = [];
-        let preloadedPlanTasks: string[] = [];
-
-        // If in BUILD mode and user sent an approved plan or numbered task list, preload tasks
-        if (executionMode === 'build' && lastUserPrompt) {
-          const preloaded = extractTaskList(lastUserPrompt);
-          if (preloaded.length > 0) {
-            pendingTasks = [...preloaded];
-            preloadedPlanTasks = [...preloaded];
-          }
-        }
+        const preloadedPlanTasks: string[] = [...approvedPlan.steps];
+        let pendingTasks: string[] = [...approvedPlan.steps];
 
         let writtenFileCount = 0;
         let forcedAssignments = 0;
@@ -960,9 +1213,7 @@ ${executionMode === 'plan'
             turnMessages = orchestratorMessages;
           }
 
-          const activeAgentTools = executionMode === 'plan'
-            ? AGENT_TOOLS.filter((t: any) => READ_ONLY_TOOL_NAMES.has(t.function.name))
-            : AGENT_TOOLS;
+          const activeAgentTools = AGENT_TOOLS.filter((t: any) => EXECUTE_TOOL_NAMES.has(t.function.name));
 
           if (turnIsOpenAiCompat) {
             const reqBody: Record<string, unknown> = {
@@ -1069,7 +1320,7 @@ ${executionMode === 'plan'
         // starts a new run from the same conversation, so nothing is lost and nothing keeps running.
         const pauseForInput = async (question: string) => {
           const text = question.trim().slice(0, 1500) || 'The agent needs more information before it continues.';
-          enqueue({ type: 'needs_input', question: text, intent, mode: executionMode });
+          enqueue({ type: 'needs_input', question: text });
           await updateRunLog(runLogId, {
             status: 'needs_input',
             completion_summary: text.slice(0, 4000),
@@ -1081,7 +1332,6 @@ ${executionMode === 'plan'
 
         const runVerification = async (): Promise<'queued' | VerificationResult | null> => {
           if (
-            executionMode !== 'build' ||
             !repo ||
             writtenFileCount === 0 ||
             !BUILD_VERIFICATION_ENABLED
@@ -1122,7 +1372,7 @@ ${executionMode === 'plan'
 
         const completeRun = async (rawSummary: string) => {
           let summary = rawSummary;
-          if (executionMode === 'build' && writtenFileCount === 0) {
+          if (writtenFileCount === 0) {
             summary += '\n\nWarning: the run finished without writing any files.';
           } else {
             const remaining = pendingTasks.length + taskSet.length;
@@ -1134,18 +1384,9 @@ ${executionMode === 'plan'
           } else if (ver && !ver.ok) {
             summary += `\n\nVERIFICATION FAILED during ${vrStageLabel(ver.stage)} (exit code ${ver.exitCode ?? 'unknown'}). The changes are committed on the agent branch but did NOT build. Do not merge yet.`;
           }
-          if (executionMode === 'build' && activeBranch !== branch) {
+          if (activeBranch !== branch) {
             summary += `\n\nAll changes were committed to branch ${activeBranch} (based on ${branch}). Review the diff and merge when satisfied.`;
           }
-          if (executionMode === 'plan') {
-            const extractedPlanTasks = extractTaskList(summary);
-            enqueue({
-              type: 'plan_ready',
-              summary,
-              tasks: extractedPlanTasks.length > 0 ? extractedPlanTasks : ['Review proposed architecture', 'Execute implementation in Build Mode'],
-            });
-          }
-
           let mergeData: {
             baseBranch: string;
             agentBranch: string;
@@ -1154,7 +1395,7 @@ ${executionMode === 'plan'
             deletions: number;
           } | null = null;
 
-          if (executionMode === 'build' && repo && activeBranch !== branch) {
+          if (repo && activeBranch !== branch) {
             const diffStats = await getBranchCompareSummary(repo, branch, activeBranch, effectiveGithubToken);
             mergeData = {
               baseBranch: branch,
@@ -1178,12 +1419,13 @@ ${executionMode === 'plan'
           const firstLine = summary.split('\n').find((l) => l.trim())?.trim() || 'Run finished';
           if (verificationFailed) {
             await notifyRun('attention', 'Build failed on agent branch', 'Review the logs before merging.');
-          } else if (executionMode === 'plan') {
-            await notifyRun('attention', 'Plan ready for review', firstLine);
           } else {
             await notifyRun('run_completed', 'Agent finished', firstLine);
           }
         };
+
+        // Start on the first approved step right away.
+        assignToWorker(pendingTasks.shift() || approvedPlan.title);
 
         while (turn < MAX_ROUNDS) {
           turn++;
@@ -1350,7 +1592,7 @@ ${executionMode === 'plan'
                 let toolResult = '';
                 try {
                   toolResult = await executeTool(toolName, toolArgs, repo || '', activeBranch, effectiveGithubToken, {
-                    allowWrite: executionMode === 'build',
+                    allowWrite: true,
                     stage: stageWrite,
                   });
                   consecutiveToolErrors = 0;
@@ -1414,26 +1656,10 @@ ${executionMode === 'plan'
           }
           if (isWorker) emptyReplies = 0;
 
-          if (isWorker && answerOnly) {
-            // The answer is the result. Nothing is planned, assigned, or written.
-            history.push({ role: 'assistant', content: finalContent });
-            await finalizeDone(finalContent);
-            const firstLine = finalContent.split('\n').find((l) => l.trim())?.trim() || 'Answer ready';
-            await updateRunLog(runLogId, {
-              status: 'completed',
-              completion_summary: finalContent.slice(0, 4000),
-              files_written: 0,
-              rounds: turn,
-              agent_branch: activeBranch,
-            });
-            await notifyRun('run_completed', 'Answer ready', firstLine);
-            break;
-          }
-
           if (isWorker) {
-            // Auto-stage any fenced code blocks the worker emitted (build mode only),
+            // Auto-stage any fenced code blocks the worker emitted (used when tool calls are unavailable),
             // then flush them together with any staged tool writes in one commit.
-            if (executionMode === 'build' && finalContent.includes('```')) {
+            if (finalContent.includes('```')) {
               enqueue({ type: 'tool_call', tool: 'auto_commit_parser', args: { status: 'scanning code blocks' }, id: 'auto_commit' });
               const stagedFiles = await parseAndAutoStageCodeBlocks(finalContent, stageWrite);
               if (stagedFiles.length > 0) {
@@ -1480,27 +1706,23 @@ ${executionMode === 'plan'
             // Flush this turn's staged files as one atomic commit.
             await flushStagedWrites('worker batch');
 
-            if (executionMode === 'build') {
-              enqueue({
-                type: 'task_completed',
-                taskIndex: currentTaskIndex,
-                totalTasks: totalPlanTasks || currentTaskIndex,
-                feedback,
-              });
-            }
+            enqueue({
+              type: 'task_completed',
+              taskIndex: currentTaskIndex,
+              totalTasks: totalPlanTasks || currentTaskIndex,
+              feedback,
+            });
 
-            // In BUILD MODE: Deterministically move directly to the next pending task
-            // from pendingTasks or taskSet without giving an LLM orchestrator a chance to
-            // hallucinate an early DONE!
+            // Move directly to the next approved step without giving the Orchestrator a chance to
+            // declare DONE early.
             const nextDirectTask = pendingTasks.shift() || taskSet.shift();
-            if (executionMode === 'build' && nextDirectTask) {
+            if (nextDirectTask) {
               assignToWorker(nextDirectTask);
               continue;
             }
 
-            // If in BUILD mode and files have NOT yet been written, do NOT return control
-            // to the orchestrator to declare done. Force worker to implement now!
-            if (executionMode === 'build' && writtenFileCount === 0 && forcedAssignments < 6) {
+            // Nothing was written yet: do NOT return control to the orchestrator. Make the worker implement now.
+            if (writtenFileCount === 0 && forcedAssignments < 6) {
               forcedAssignments++;
               const fallbackTask = preloadedPlanTasks[currentTaskIndex] || lastUserPrompt;
               assignToWorker(`IMPLEMENT NOW - You have read and inspected the codebase. Now modify or create the necessary files with write_file/create_file and commit them. Task: ${fallbackTask}`);
@@ -1518,44 +1740,15 @@ ${executionMode === 'plan'
 
           const takeNextPending = (): string => pendingTasks.shift() || taskSet.shift() || '';
 
-          // In Turn 1, the Orchestrator MUST hand over to the Worker!
-          // It cannot say DONE before any work has been performed.
-          if (turn === 1) {
-            let initialTask = '';
-            if (decision.type === 'plan' && decision.tasks && decision.tasks.length > 0) {
-              pendingTasks = [...decision.tasks];
-              totalPlanTasks = pendingTasks.length;
-              initialTask = pendingTasks.shift()!;
-            } else if (decision.type === 'task' && decision.value) {
-              initialTask = decision.value;
-            } else {
-              const extracted = extractTaskList(finalContent);
-              if (extracted.length > 0) {
-                pendingTasks = [...extracted];
-                totalPlanTasks = pendingTasks.length;
-                initialTask = pendingTasks.shift()!;
-              } else {
-                initialTask = executionMode === 'build'
-                  ? `Read the necessary files and implement the requested changes: ${lastUserPrompt}`
-                  : `Inspect the codebase context and relevant files for: ${lastUserPrompt}`;
-              }
-            }
-            assignToWorker(initialTask);
-            continue;
-          }
-
-          // In build mode the run is not "done" if nothing was ever written to the
-          // repository or tasks remain unfinished. Force an explicit implementation task instead of accepting DONE.
+          // The run is not "done" if nothing was ever written or approved steps remain. Force an implementation task instead.
           const forceImplementIfNeeded = (): boolean => {
-            if (executionMode === 'build') {
-              const remaining = pendingTasks.length + taskSet.length;
-              if (writtenFileCount === 0 || remaining > 0) {
-                if (forcedAssignments < 6) {
-                  forcedAssignments++;
-                  const next = takeNextPending() || lastUserPrompt;
-                  assignToWorker(`IMPLEMENT NOW - You have enough context. Modify/create the necessary files now with write_file/create_file and commit them. Task: ${next}`);
-                  return true;
-                }
+            const remaining = pendingTasks.length + taskSet.length;
+            if (writtenFileCount === 0 || remaining > 0) {
+              if (forcedAssignments < 6) {
+                forcedAssignments++;
+                const next = takeNextPending() || lastUserPrompt;
+                assignToWorker(`IMPLEMENT NOW - You have enough context. Modify/create the necessary files now with write_file/create_file and commit them. Task: ${next}`);
+                return true;
               }
             }
             return false;
@@ -1594,19 +1787,18 @@ ${executionMode === 'plan'
           if (writtenFileCount > 0) {
             await completeRun('Completed assigned implementation tasks within serverless budget. Changes are committed to the agent branch.');
           } else {
+            // The approved plan stays approved. Resuming runs the steps that are still left.
             const remainingTaskList = pendingTasks.length > 0 ? pendingTasks : taskSet;
-            const resumePrompt = remainingTaskList.length > 0
-              ? `Continue implementation now: write and commit files for: ${remainingTaskList.slice(0, 3).join(', ')}`
-              : `Proceed with implementing and committing the code changes to ${activeBranch} now.`;
+            const resumeSteps = (remainingTaskList.length > 0 ? remainingTaskList : approvedPlan.steps).slice(0, 12);
 
-            const notice = `Execution turn limit reached (${turn} turns). Context and analysis have been preserved. You can continue implementation with 1 tap.`;
+            const notice = `Execution turn limit reached (${turn} turns). Context and analysis have been preserved. You can continue the approved plan with 1 tap.`;
             await streamWords(`\n\n${notice}`);
             enqueue({
               type: 'turn_limit_reached',
               content: notice,
               canResume: true,
-              suggestedPrompt: resumePrompt,
-              pendingTasks: remainingTaskList.slice(0, 5),
+              suggestedPrompt: 'Continue the approved plan.',
+              pendingTasks: resumeSteps,
               rounds: turn,
             });
             await updateRunLog(runLogId, {

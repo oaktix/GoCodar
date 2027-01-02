@@ -44,7 +44,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           message="Something went wrong while showing this part of the workspace. The rest of the app still works."
           remedy="Try again. If it keeps happening, reload the page. Your saved sessions are kept on this device."
           footnote="Your repository was not changed by this error."
-          actionLabel="TRY AGAIN"
+          actionLabel="Try again"
           onRetry={this.reset}
         />
       </div>

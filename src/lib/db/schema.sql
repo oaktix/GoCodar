@@ -94,8 +94,8 @@ CREATE TABLE IF NOT EXISTS agent_run_logs (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     provider VARCHAR(50),
     model VARCHAR(255),
-    mode VARCHAR(20) NOT NULL DEFAULT 'build', -- plan | build
-    status VARCHAR(50) NOT NULL DEFAULT 'running', -- running | completed | completed_verification_failed | failed
+    mode VARCHAR(20) NOT NULL DEFAULT 'build', -- legacy: 'build' = the run executes an approved plan, 'plan' = discussion only
+    status VARCHAR(50) NOT NULL DEFAULT 'running', -- queued | running | awaiting_approval | needs_input | turn_limit_reached | completed | completed_verification_failed | failed | cancelled
     repo VARCHAR(300),
     base_branch VARCHAR(255),
     agent_branch VARCHAR(255),

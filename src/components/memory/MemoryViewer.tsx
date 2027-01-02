@@ -16,7 +16,7 @@ export function MemoryViewer() {
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-primary)] p-4">
-      <h2 className="text-lg font-bold mb-3 flex items-center space-x-2">
+      <h2 className="text-lg font-semibold mb-3 flex items-center space-x-2">
         <span>🧠</span>
         <span>Project Memory (.agent/)</span>
       </h2>
@@ -41,7 +41,7 @@ export function MemoryViewer() {
 
       {/* Memory Document Viewer */}
       <div className="flex-1 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-4 overflow-y-auto text-sm leading-relaxed mb-16 md:mb-0">
-        <h3 className="font-bold border-b border-[var(--border-color)] pb-2 mb-3">
+        <h3 className="font-semibold border-b border-[var(--border-color)] pb-2 mb-3">
           .agent/{activeDoc}.md
         </h3>
         <p className="text-[var(--text-secondary)] text-xs mb-4">

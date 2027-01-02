@@ -58,7 +58,7 @@ export function ProjectsScreen({ onOpen }: ProjectsScreenProps) {
     return (
       <div className="p-4 sm:p-6 max-w-3xl mx-auto">
         <EmptyState
-          eyebrow="GITHUB"
+          eyebrow="GitHub"
           title="Sign in with GitHub to see your projects"
           description="Your repositories come from GitHub. Sign in again to load them."
           actionLabel="Sign in with GitHub"
@@ -71,8 +71,8 @@ export function ProjectsScreen({ onOpen }: ProjectsScreenProps) {
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-3xl mx-auto">
       <header className="space-y-1">
-        <p className="text-[11px] font-mono uppercase tracking-wider text-white/50">Projects</p>
-        <h1 className="text-xl font-bold tracking-tight">Your repositories</h1>
+        <p className="text-xs text-ink-muted">Projects</p>
+        <h1 className="text-xl font-semibold tracking-tight text-ink">Your repositories</h1>
       </header>
 
       {repos !== null && repos.length > 0 && (
@@ -82,12 +82,12 @@ export function ProjectsScreen({ onOpen }: ProjectsScreenProps) {
           placeholder="Search projects"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className="w-full min-h-[48px] px-4 rounded-xl bg-[#070724] border border-white/10 text-sm placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8f6f9]"
+          className="w-full min-h-[48px] px-4 rounded-full bg-parchment border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-action"
         />
       )}
 
       {repos === null && !error && (
-        <div className="rounded-2xl border border-white/10 bg-[#070724]">
+        <div className="rounded-lg border border-hairline bg-card">
           <ListRowSkeleton rows={5} />
         </div>
       )}
@@ -97,7 +97,7 @@ export function ProjectsScreen({ onOpen }: ProjectsScreenProps) {
           title="GitHub access expired"
           message="Your GitHub session no longer allows reading repositories."
           remedy="Sign in with GitHub again to reconnect."
-          actionLabel="TRY AGAIN"
+          actionLabel="Try again"
           onRetry={() => setReloadToken((n) => n + 1)}
         />
       )}
@@ -105,21 +105,21 @@ export function ProjectsScreen({ onOpen }: ProjectsScreenProps) {
         <ErrorState
           title="Could not load projects"
           message="GitHub did not answer. Check your connection and try again."
-          actionLabel="RETRY"
+          actionLabel="Retry"
           onRetry={() => setReloadToken((n) => n + 1)}
         />
       )}
 
       {repos !== null && repos.length === 0 && (
         <EmptyState
-          eyebrow="NO REPOSITORIES"
+          eyebrow="No repositories"
           title="No repositories found"
           description="Create a repository on GitHub, then come back here to start an agent on it."
         />
       )}
 
       {repos !== null && repos.length > 0 && filtered.length === 0 && (
-        <p className="text-sm text-white/55 p-4 text-center">No projects match “{query}”.</p>
+        <p className="text-sm text-ink-muted p-4 text-center">No projects match “{query}”.</p>
       )}
 
       {filtered.length > 0 && (
@@ -135,17 +135,17 @@ export function ProjectsScreen({ onOpen }: ProjectsScreenProps) {
                     onOpen();
                   }}
                   aria-current={selected ? 'true' : undefined}
-                  className={`w-full min-h-[64px] text-left flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition ${
-                    selected ? 'border-[#c8f6f9]/60 bg-[#c8f6f9]/5' : 'border-white/10 bg-[#070724] active:bg-white/5'
+                  className={`w-full min-h-[64px] text-left flex items-center justify-between gap-3 rounded-lg border px-4 py-3 transition ${
+                    selected ? 'border-action bg-action/10' : 'border-hairline bg-card active:bg-parchment'
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{r.full_name}</p>
-                    <p className="text-[11px] text-white/50 font-mono truncate">
-                      {r.default_branch} · {r.private ? 'private' : 'public'}
+                    <p className="text-sm font-semibold text-ink truncate">{r.full_name}</p>
+                    <p className="text-xs text-ink-muted truncate">
+                      {r.default_branch} · {r.private ? 'Private' : 'Public'}
                     </p>
                   </div>
-                  <span className="shrink-0 text-[12px] font-mono text-[#c8f6f9]">{selected ? 'Current' : 'Open'}</span>
+                  <span className="shrink-0 rounded-full text-xs px-2.5 py-0.5 text-action bg-action/10">{selected ? 'Current' : 'Open'}</span>
                 </button>
               </li>
             );

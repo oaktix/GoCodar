@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { Header } from '@/components/layout/Header';
-import { BottomNav, Section } from '@/components/layout/BottomNav';
+import { BottomNav, Section, useNeedsYouCount } from '@/components/layout/BottomNav';
 import { ChatView } from '@/components/agent/ChatView';
 import { ChangesReviewPanel } from '@/components/agent/ChangesReviewPanel';
 import { MemoryViewer } from '@/components/memory/MemoryViewer';
@@ -20,7 +20,6 @@ import { AuthModal } from '@/components/auth/AuthModal';
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard';
 import { PromptsManager } from '@/components/layout/PromptsManager';
 import { PushNotificationManager } from '@/components/notifications/PushNotificationManager';
-import { ShimmerBadge } from '@/components/ui/ShimmerBadge';
 import { WorkspaceSkeleton, ListRowSkeleton } from '@/components/ui/SkeletonLoader';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 
@@ -38,7 +37,7 @@ const DeploymentCenterPanel = dynamic(
 
 /** Tabs inside one project. */
 export type ProjectTab = 'chat' | 'files' | 'git' | 'deploy' | 'more';
-type DesktopPane = 'changes' | 'code' | 'memory' | 'deploy' | 'settings';
+type DesktopPane = 'changes' | 'code' | 'memory' | 'deploy';
 
 const PROJECT_TABS: Array<{ id: ProjectTab; label: string }> = [
   { id: 'chat', label: 'Agent' },
@@ -48,12 +47,12 @@ const PROJECT_TABS: Array<{ id: ProjectTab; label: string }> = [
   { id: 'more', label: 'More' },
 ];
 
+/** Desktop side panel: project tools that sit beside the chat. Settings lives only in the rail. */
 const DESKTOP_PANES: Array<{ id: DesktopPane; label: string }> = [
-  { id: 'changes', label: 'Changes' },
+  { id: 'changes', label: 'Review' },
   { id: 'code', label: 'Code' },
   { id: 'memory', label: 'Memory' },
   { id: 'deploy', label: 'Deploy' },
-  { id: 'settings', label: 'Settings' },
 ];
 
 const RAIL: Array<{ id: Section; label: string }> = [
@@ -64,13 +63,23 @@ const RAIL: Array<{ id: Section; label: string }> = [
   { id: 'settings', label: 'Settings' },
 ];
 
+const PRIMARY_BUTTON =
+  'inline-flex items-center justify-center rounded-full bg-action text-on-action px-[22px] py-[11px] font-normal';
+const GHOST_BUTTON =
+  'inline-flex items-center justify-center rounded-full border border-action text-action bg-transparent px-[22px] py-[11px] font-normal';
+const CHIP_ATTENTION = 'rounded-full text-xs px-2.5 py-0.5 bg-action/10 text-action';
+
 export function MainWorkspace() {
   const { user, isAuthenticated, isOnboarded, openAuthModal, isHydrating, logout } = useAuth();
   const [section, setSection] = useState<Section>('home');
   const [projectTab, setProjectTab] = useState<ProjectTab>('chat');
   const [desktopPane, setDesktopPane] = useState<DesktopPane>('changes');
+  // Desktop side panel is closed by default so the chat has the full width.
+  const [sidePanelOpen, setSidePanelOpen] = useState(false);
   // One layout per device: desktop and mobile never mount together.
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  // Hooks must run before the auth and onboarding gates below.
+  const needsYou = useNeedsYouCount(Boolean(isAuthenticated && user && isOnboarded));
 
   const goSection = useCallback((s: Exclude<Section, 'project'>) => setSection(s), []);
   const openProject = useCallback((tab: ProjectTab = 'chat') => {
@@ -90,7 +99,10 @@ export function MainWorkspace() {
       const projectFor: Record<string, ProjectTab> = { chat: 'chat', files: 'files', git: 'git', deploy: 'deploy', memory: 'more' };
       const paneFor: Record<string, DesktopPane> = { files: 'code', memory: 'memory', git: 'changes', deploy: 'deploy' };
       if (projectFor[tab]) openProject(projectFor[tab]);
-      if (paneFor[tab]) setDesktopPane(paneFor[tab]);
+      if (paneFor[tab]) {
+        setDesktopPane(paneFor[tab]);
+        setSidePanelOpen(true);
+      }
     };
     window.addEventListener('switch-tab', handleSwitchTab);
     return () => window.removeEventListener('switch-tab', handleSwitchTab);
@@ -103,10 +115,10 @@ export function MainWorkspace() {
   // 1. Auth Gate: If not authenticated, block workspace and prompt sign in
   if (!isAuthenticated || !user) {
     return (
-      <div className="flex flex-col h-[100dvh] bg-[#010120] text-white font-sans">
+      <div className="flex flex-col h-[100dvh] bg-canvas text-ink font-sans">
         <Header currentWorkspace="default-workspace" />
         <main className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-6">
-          <div className="w-16 h-16 rounded bg-gradient-to-br from-[#fc4c02]/20 via-[#ef2cc1]/20 to-[#bdbbff]/20 border border-white/15 flex items-center justify-center text-[#c8f6f9] shadow-xl shadow-[#ef2cc1]/10">
+          <div className="w-16 h-16 rounded-lg bg-parchment border border-hairline flex items-center justify-center text-action">
             <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
             </svg>
@@ -114,19 +126,16 @@ export function MainWorkspace() {
 
           <div className="max-w-md space-y-2">
             <div className="flex justify-center mb-1">
-              <ShimmerBadge text="AUTHENTICATION GATE" variant="together" />
+              <span className={CHIP_ATTENTION}>Authentication gate</span>
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">Access Your Developer Workspace</h1>
-            <p className="text-xs text-white/60 leading-relaxed max-w-sm mx-auto">
+            <h1 className="text-2xl font-semibold text-ink tracking-tight">Access your developer workspace</h1>
+            <p className="text-sm text-ink-muted leading-relaxed max-w-sm mx-auto">
               Sign in or connect your GitHub account to access autonomous agent orchestration, isolated Git branches, and serverless tools.
             </p>
           </div>
 
-          <button
-            onClick={openAuthModal}
-            className="py-3 px-8 rounded bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 text-white font-mono text-xs uppercase tracking-wider font-semibold transition shadow-lg shadow-[#ef2cc1]/25"
-          >
-            SIGN IN OR CREATE ACCOUNT
+          <button onClick={openAuthModal} className={PRIMARY_BUTTON}>
+            Sign in or create account
           </button>
         </main>
         <AuthModal />
@@ -142,31 +151,36 @@ export function MainWorkspace() {
       { done: Boolean(user?.aiKeyConnected), label: 'Attach AI provider key' },
     ];
     return (
-      <div className="flex flex-col h-[100dvh] bg-[#010120] text-white font-sans">
+      <div className="flex flex-col h-[100dvh] bg-canvas text-ink font-sans">
         <Header currentWorkspace="default-workspace" />
         <main className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-6">
-          <div className="w-16 h-16 rounded bg-gradient-to-br from-[#fc4c02]/20 via-[#ef2cc1]/20 to-[#bdbbff]/20 border border-white/15 flex items-center justify-center text-[#c8f6f9] shadow-xl">
+          <div className="w-16 h-16 rounded-lg bg-parchment border border-hairline flex items-center justify-center text-action">
             <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
             </svg>
           </div>
           <div className="max-w-sm space-y-3 w-full">
             <div className="flex justify-center mb-1">
-              <ShimmerBadge text="WORKSPACE INITIALIZATION" variant="together" />
+              <span className={CHIP_ATTENTION}>Workspace initialization</span>
             </div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">Setup Required</h1>
-            <p className="text-xs text-white/50 leading-relaxed">Complete these foundational steps to unlock your development agent.</p>
-            <ul className="space-y-2 text-left mt-2 font-mono text-xs">
+            <h1 className="text-2xl font-semibold text-ink tracking-tight">Setup required</h1>
+            <p className="text-sm text-ink-muted leading-relaxed">Complete these foundational steps to unlock your development agent.</p>
+            <ul className="space-y-2 text-left mt-2 text-sm">
               {steps.map((s, i) => (
-                <li key={i} className={`flex items-center gap-3 px-4 py-3 rounded border font-medium ${s.done ? 'border-[#c8f6f9]/30 bg-[#070724] text-[#c8f6f9]' : 'border-white/10 bg-[#070724]/50 text-white/60'}`}>
+                <li
+                  key={i}
+                  className={`flex items-center gap-3 px-4 py-3 rounded-sm border ${
+                    s.done ? 'border-success/30 bg-success/10 text-success' : 'border-hairline bg-parchment text-ink-muted'
+                  }`}
+                >
                   {s.done ? (
-                    <svg className="w-4 h-4 text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="w-4 h-4 text-success shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                     </svg>
                   ) : (
-                    <span className="w-4 h-4 rounded border border-white/20 shrink-0 flex items-center justify-center text-[9px] text-white/40 font-bold">{i + 1}</span>
+                    <span className="w-4 h-4 rounded-full border border-hairline shrink-0 flex items-center justify-center text-xs text-ink-muted font-semibold">{i + 1}</span>
                   )}
-                  <span className="uppercase tracking-wider text-[11px]">{s.label}</span>
+                  <span className="text-sm">{s.label}</span>
                 </li>
               ))}
             </ul>
@@ -187,60 +201,89 @@ export function MainWorkspace() {
       <ErrorBoundary label="Notifications"><PushNotificationSettingsPanel /></ErrorBoundary>
       <ErrorBoundary label="GitHub"><GitHubConnectPanel /></ErrorBoundary>
       <ErrorBoundary label="Supabase"><SupabaseCredentialsPanel /></ErrorBoundary>
-      <section aria-labelledby="account-title" className="rounded-2xl border border-white/10 bg-[#070724] p-4 flex items-center justify-between gap-3">
+      <section aria-labelledby="account-title" className="rounded-lg border border-hairline bg-card p-4 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p id="account-title" className="text-sm font-semibold">Account</p>
-          <p className="text-[12px] text-white/55 truncate">{user?.email || user?.githubUsername}</p>
+          <p id="account-title" className="text-sm font-semibold text-ink">Account</p>
+          <p className="text-xs text-ink-muted truncate">{user?.email || user?.githubUsername}</p>
         </div>
-        <button type="button" onClick={logout} className="min-h-[44px] px-4 rounded-xl border border-rose-500/30 text-rose-300 text-sm">
+        <button type="button" onClick={logout} className={`${GHOST_BUTTON} min-h-[44px]`}>
           Sign out
         </button>
       </section>
     </div>
   );
 
+  // Desktop: chat is the main column. A slim tool rail opens the side panel, and clicking the active tool closes it.
   const projectDesktop = (
-    <div className="w-full h-full flex divide-x divide-white/10 bg-[#010120]">
-      <div className="w-1/2 h-full min-w-0">
+    <div className="w-full h-full flex bg-canvas">
+      <div className="flex-1 min-w-0 h-full">
         <ErrorBoundary label="Chat"><ChatView /></ErrorBoundary>
       </div>
-      <div className="w-1/2 h-full min-w-0 flex flex-col bg-[#070724]/40">
-        <div role="tablist" aria-label="Project panels" className="flex gap-1 p-2 border-b border-white/10 overflow-x-auto font-mono text-[11px] uppercase tracking-wider">
-          {DESKTOP_PANES.map((p) => (
+
+      {sidePanelOpen && (
+        <aside aria-label="Project panel" className="w-[420px] max-w-[45%] shrink-0 h-full flex flex-col border-l border-hairline bg-card">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-hairline">
+            <p className="text-sm font-semibold text-ink">{DESKTOP_PANES.find((p) => p.id === desktopPane)?.label}</p>
+            <button
+              type="button"
+              onClick={() => setSidePanelOpen(false)}
+              className="min-h-[36px] px-3 rounded-full text-xs text-ink-muted hover:text-ink hover:bg-parchment transition"
+              aria-label="Close panel"
+            >
+              Close
+            </button>
+          </div>
+          <div data-lenis-prevent className="flex-1 min-h-0 overflow-y-auto">
+            {desktopPane === 'changes' && <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>}
+            {desktopPane === 'code' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
+            {desktopPane === 'memory' && <ErrorBoundary label="Memory"><MemoryViewer /></ErrorBoundary>}
+            {desktopPane === 'deploy' && <ErrorBoundary label="Deploy"><DeploymentCenterPanel /></ErrorBoundary>}
+          </div>
+        </aside>
+      )}
+
+      <nav aria-label="Project tools" className="w-[72px] shrink-0 h-full flex flex-col items-center gap-1 py-3 border-l border-hairline bg-canvas">
+        {DESKTOP_PANES.map((p) => {
+          const open = sidePanelOpen && desktopPane === p.id;
+          return (
             <button
               key={p.id}
               type="button"
-              role="tab"
-              aria-selected={desktopPane === p.id}
-              onClick={() => setDesktopPane(p.id)}
-              className={`min-h-[36px] px-3 rounded-lg whitespace-nowrap transition ${
-                desktopPane === p.id ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/60 hover:text-white hover:bg-white/5'
+              aria-pressed={open}
+              onClick={() => {
+                if (open) {
+                  setSidePanelOpen(false);
+                } else {
+                  setDesktopPane(p.id);
+                  setSidePanelOpen(true);
+                }
+              }}
+              className={`w-full min-h-[56px] px-1 rounded-lg text-xs transition ${
+                open ? 'bg-parchment text-action font-semibold' : 'text-ink-muted hover:text-ink hover:bg-parchment'
               }`}
             >
               {p.label}
             </button>
-          ))}
-        </div>
-        <div data-lenis-prevent className="flex-1 min-h-0 overflow-y-auto">
-          {desktopPane === 'changes' && <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>}
-          {desktopPane === 'code' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
-          {desktopPane === 'memory' && <ErrorBoundary label="Memory"><MemoryViewer /></ErrorBoundary>}
-          {desktopPane === 'deploy' && <ErrorBoundary label="Deploy"><DeploymentCenterPanel /></ErrorBoundary>}
-          {desktopPane === 'settings' && settingsContent}
-        </div>
-      </div>
+          );
+        })}
+      </nav>
     </div>
   );
 
   const projectMobile = (
     <div className="flex flex-col h-full min-h-0">
-      <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-b border-white/10">
-        <button type="button" onClick={() => goSection('projects')} className="min-h-[44px] px-2 text-sm text-[#c8f6f9]">
+      <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-b border-hairline">
+        <button type="button" onClick={() => goSection('projects')} className="relative min-h-[44px] px-2 text-sm text-action flex items-center gap-2">
           ‹ Projects
+          {needsYou > 0 && (
+            <span aria-label={`${needsYou} need you`} className="min-w-[18px] h-[18px] px-1 rounded-full bg-action text-on-action text-xs font-semibold leading-[18px] text-center">
+              {needsYou}
+            </span>
+          )}
         </button>
-        <p className="min-w-0 truncate text-[12px] font-mono text-white/70">{repo || 'No project'}</p>
+        <p className="min-w-0 truncate text-xs text-ink-muted">{repo || 'No project'}</p>
       </div>
-      <div role="tablist" aria-label="Project" className="shrink-0 grid grid-cols-5 gap-1 p-1.5 border-b border-white/10">
+      <div role="tablist" aria-label="Project" className="shrink-0 grid grid-cols-5 gap-1 p-1.5 border-b border-hairline">
         {PROJECT_TABS.map((t) => (
           <button
             key={t.id}
@@ -248,8 +291,8 @@ export function MainWorkspace() {
             role="tab"
             aria-selected={projectTab === t.id}
             onClick={() => setProjectTab(t.id)}
-            className={`min-h-[44px] rounded-lg text-[12px] font-semibold transition ${
-              projectTab === t.id ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/60 active:bg-white/5'
+            className={`min-h-[44px] rounded-full text-xs font-semibold transition ${
+              projectTab === t.id ? 'bg-parchment text-action' : 'text-ink-muted active:bg-parchment'
             }`}
           >
             {t.label}
@@ -258,12 +301,12 @@ export function MainWorkspace() {
       </div>
       <div
         data-lenis-prevent
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom,0px)+64px)]"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom,0px)]"
       >
         {projectTab === 'chat' && <ErrorBoundary label="Chat"><ChatView /></ErrorBoundary>}
         {projectTab === 'files' && <ErrorBoundary label="Code editor"><MobileEditor /></ErrorBoundary>}
         {projectTab === 'git' && (
-          <div className="divide-y divide-white/10">
+          <div className="divide-y divide-hairline">
             <ErrorBoundary label="Changes"><ChangesReviewPanel /></ErrorBoundary>
             <ErrorBoundary label="Git"><GitDeployPanel /></ErrorBoundary>
           </div>
@@ -300,25 +343,27 @@ export function MainWorkspace() {
   }
 
   return (
-    <div className="flex flex-col h-[100dvh] overflow-hidden bg-[#010120] text-white font-sans">
+    <div className="flex flex-col h-[100dvh] overflow-hidden bg-canvas text-ink font-sans">
       <Header currentWorkspace={repo || 'default-workspace'} />
 
       <div className="flex-1 min-h-0 flex">
         {isDesktop && (
-          <nav aria-label="Sections" className="w-52 shrink-0 border-r border-white/10 bg-[#070724]/60 p-3 flex flex-col gap-1">
+          <nav aria-label="Sections" className="w-52 shrink-0 border-r border-hairline bg-card p-3 flex flex-col gap-1">
             {RAIL.map((item) => {
               const active = section === item.id || (section === 'project' && item.id === 'project');
+              // The workspace entry is named after the open project.
+              const label = item.id === 'project' && repo ? repo.split('/').pop() || repo : item.label;
               return (
                 <button
                   key={item.id}
                   type="button"
                   aria-current={active ? 'page' : undefined}
                   onClick={() => (item.id === 'project' ? openProject(projectTab) : goSection(item.id as Exclude<Section, 'project'>))}
-                  className={`min-h-[44px] rounded-xl px-3 text-left text-sm transition ${
-                    active ? 'bg-white/10 text-[#c8f6f9]' : 'text-white/70 hover:bg-white/5 hover:text-white'
+                  className={`min-h-[44px] rounded-full px-3 text-left text-sm transition truncate ${
+                    active ? 'bg-parchment text-action font-semibold' : 'text-ink-soft hover:bg-parchment hover:text-ink'
                   }`}
                 >
-                  {item.label}
+                  {label}
                 </button>
               );
             })}
@@ -339,7 +384,8 @@ export function MainWorkspace() {
         </main>
       </div>
 
-      {!isDesktop && <BottomNav section={section} onChange={goSection} />}
+      {/* Inside a project on mobile, the project's own tabs and back control are the navigation. */}
+      {!isDesktop && section !== 'project' && <BottomNav section={section} onChange={goSection} needsYou={needsYou} />}
 
       {/* Auth Modal, Staggered Prompts & Push Notifications */}
       <AuthModal />

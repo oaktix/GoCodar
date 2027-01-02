@@ -66,17 +66,17 @@ export function PushNotificationManager() {
 
   return (
     <div className="fixed bottom-20 left-4 right-4 z-40 md:bottom-6 md:left-auto md:right-6 md:max-w-sm animate-slide-up">
-      <div className="rounded-2xl bg-[#1c1c1e] border border-white/15 shadow-2xl p-4 space-y-3">
+      <div className="rounded-lg bg-card border border-hairline p-4 space-y-3">
         {/* Icon + Title */}
         <div className="flex items-start gap-3">
-          <div className="p-2 rounded-xl bg-[#2997ff]/15 border border-[#2997ff]/20 shrink-0">
-            <svg className="w-5 h-5 text-[#2997ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div className="p-2 rounded-sm bg-parchment shrink-0">
+            <svg className="w-5 h-5 text-action" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 01-6 0v-1m6 0H9" />
             </svg>
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-bold text-white">Enable Build Alerts</p>
-            <p className="text-[11px] text-white/60 leading-relaxed mt-0.5">
+            <p className="text-sm font-semibold text-ink">Enable build alerts</p>
+            <p className="text-xs text-ink-muted leading-relaxed mt-0.5">
               Get notified when your builds complete, deploys go live, or your AI agent needs attention — even when this tab is closed.
             </p>
           </div>
@@ -89,7 +89,7 @@ export function PushNotificationManager() {
             'Deployment went live',
             'AI agent finished or needs you',
           ].map((item) => (
-            <li key={item} className="text-[11px] text-white/50">{item}</li>
+            <li key={item} className="text-xs text-ink-muted">{item}</li>
           ))}
         </ul>
 
@@ -97,16 +97,16 @@ export function PushNotificationManager() {
         <div className="flex gap-2 pt-1">
           <button
             onClick={handleDismiss}
-            className="flex-1 py-2 rounded-xl text-[11px] font-semibold text-white/50 hover:text-white hover:bg-white/5 transition"
+            className="flex-1 inline-flex items-center justify-center rounded-full border border-action text-action bg-transparent px-[22px] py-[11px] font-normal text-xs transition"
           >
-            Not Now
+            Not now
           </button>
           <button
             onClick={handleEnable}
             disabled={isSubscribing}
-            className="flex-1 py-2 rounded-xl text-[11px] font-bold bg-[#2997ff] hover:bg-[#0077ed] disabled:opacity-60 text-white transition"
+            className="flex-1 inline-flex items-center justify-center rounded-full bg-action hover:bg-action-focus disabled:opacity-60 text-on-action px-[22px] py-[11px] font-normal text-xs transition"
           >
-            {isSubscribing ? 'Enabling...' : 'Enable Alerts'}
+            {isSubscribing ? 'Enabling...' : 'Enable alerts'}
           </button>
         </div>
       </div>

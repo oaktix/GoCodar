@@ -12,9 +12,9 @@ export interface Run {
   created_at: string;
 }
 
-/** The agent is waiting for an answer, or stopped at its limit and needs a decision. */
+/** The agent is waiting for an answer, a plan approval, or a decision about its limit. */
 export function isNeedsYou(run: Pick<Run, 'status'>): boolean {
-  return run.status === 'needs_input' || run.status === 'turn_limit_reached';
+  return run.status === 'needs_input' || run.status === 'turn_limit_reached' || run.status === 'awaiting_approval';
 }
 
 /** Working in the background right now. */

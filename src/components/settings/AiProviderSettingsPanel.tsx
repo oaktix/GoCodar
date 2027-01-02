@@ -170,15 +170,15 @@ export function AiProviderSettingsPanel() {
   };
 
   return (
-    <div className="rounded bg-[#070724] border border-white/10 p-5 space-y-5 text-white font-sans">
+    <div className="rounded-lg bg-card border border-hairline p-5 space-y-5 text-ink font-sans">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-hairline">
         <div>
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold tracking-tight text-white uppercase font-mono">AI provider and model</h3>
-            {modelsSource === 'live' && !modelsError && <ShimmerBadge text="LIVE" variant="together" />}
+            <h3 className="text-sm font-semibold text-ink">AI provider and model</h3>
+            {modelsSource === 'live' && !modelsError && <ShimmerBadge text="Live" variant="together" />}
           </div>
-          <p className="text-xs text-white/50 mt-0.5">
+          <p className="text-xs text-ink-muted mt-0.5">
             {isConnected
               ? `Active: ${PROVIDER_LABELS[savedProvider] || savedProvider || 'OpenRouter'} · ${sanitizeModel(savedProvider, user?.aiModel)}`
               : 'Bring your own key. Agent runs use only your key. It is tested before it is saved.'}
@@ -190,25 +190,25 @@ export function AiProviderSettingsPanel() {
             type="button"
             onClick={() => loadModels(provider, true)}
             disabled={isLoadingModels}
-            className="min-h-[36px] px-2.5 py-1 rounded bg-[#010120] hover:bg-white/5 border border-white/10 text-[10px] font-mono uppercase tracking-wider text-white/70 hover:text-white transition flex items-center gap-1.5 disabled:opacity-40"
+            className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-parchment text-ink hover:text-action text-xs transition flex items-center gap-1.5 disabled:opacity-40"
             title="Fetch the latest model list from the provider"
           >
-            <svg className={`w-3 h-3 ${isLoadingModels ? 'animate-spin text-[#c8f6f9]' : 'text-white/50'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <svg className={`w-3 h-3 ${isLoadingModels ? 'animate-spin text-action' : 'text-ink-muted'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
             <span>{isLoadingModels ? 'Syncing…' : 'Sync models'}</span>
           </button>
 
           <span
-            className={`px-2.5 py-1 rounded text-[10px] font-mono uppercase tracking-wider flex items-center gap-1.5 ${
+            className={`px-2.5 py-0.5 rounded-full text-xs flex items-center gap-1.5 ${
               isMissingKey
-                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                ? 'text-ink bg-parchment'
                 : savedKeyMatchesProvider
-                ? 'bg-[#c8f6f9]/10 text-[#c8f6f9] border border-[#c8f6f9]/25'
-                : 'bg-white/5 text-white/40 border border-white/10'
+                ? 'text-success bg-success/10'
+                : 'text-ink-muted bg-parchment'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${isMissingKey ? 'bg-amber-400' : savedKeyMatchesProvider ? 'bg-[#c8f6f9]' : 'bg-white/30'}`} />
+            <span className={`w-1.5 h-1.5 rounded-full ${isMissingKey ? 'bg-ink' : savedKeyMatchesProvider ? 'bg-success' : 'bg-ink-muted'}`} />
             {isMissingKey ? 'Re-enter key' : savedKeyMatchesProvider ? 'Key attached' : 'No key for this provider'}
           </span>
         </div>
@@ -216,9 +216,9 @@ export function AiProviderSettingsPanel() {
 
       <form onSubmit={handleSave} className="space-y-5">
         {isMissingKey && (
-          <div role="alert" className="flex items-start gap-3 p-3 rounded bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 font-mono">
+          <div role="alert" className="flex items-start gap-3 p-3 rounded-sm bg-parchment border border-hairline text-xs text-ink">
             <span>
-              Your saved key could not be found on this device. Re-enter your <strong>{providerLabel}</strong> key to run the agent.
+              Your saved key could not be found on this device. Re-enter your <strong className="font-semibold">{providerLabel}</strong> key to run the agent.
             </span>
           </div>
         )}
@@ -226,11 +226,11 @@ export function AiProviderSettingsPanel() {
         {/* Step 1: provider */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <label htmlFor="ai-provider" className="block text-xs font-mono uppercase tracking-wider text-white/70">
+            <label htmlFor="ai-provider" className="block text-xs font-semibold text-ink">
               Step 1: Provider
             </label>
             {!isLoadingModels && liveModels.length > 0 && (
-              <span className="text-[10px] font-mono text-white/50">{liveModels.length} models</span>
+              <span className="text-xs text-ink-muted">{liveModels.length} models</span>
             )}
           </div>
           <select
@@ -242,7 +242,7 @@ export function AiProviderSettingsPanel() {
               setSearchFilter('');
               setSaveError(null);
             }}
-            className="w-full min-h-[44px] px-4 py-2.5 rounded bg-[#010120] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition font-mono"
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-parchment border border-hairline text-xs text-ink focus:outline-none transition"
           >
             {Object.entries(PROVIDER_LABELS).map(([id, label]) => (
               <option key={id} value={id}>
@@ -255,19 +255,19 @@ export function AiProviderSettingsPanel() {
         {/* Step 2: vendor filter (OpenRouter only) */}
         {provider === 'openrouter' && availableSubProviders.length > 1 && (
           <div className="space-y-1.5">
-            <label className="block text-white/70 uppercase tracking-wider text-[11px] font-mono">Step 2: Filter by vendor</label>
-            <div className="flex flex-wrap gap-1.5 p-2 rounded bg-[#010120] border border-white/10 font-mono" role="group" aria-label="Filter models by vendor">
+            <label className="block text-xs font-semibold text-ink">Step 2: Filter by vendor</label>
+            <div className="flex flex-wrap gap-1.5 p-2 rounded-sm bg-parchment" role="group" aria-label="Filter models by vendor">
               {availableSubProviders.map((vendor) => {
                 const isSelected = subProvider === vendor;
-                const label = vendor === 'all' ? `ALL (${liveModels.length})` : vendor === 'free' ? 'FREE' : vendor.toUpperCase();
+                const label = vendor === 'all' ? `All (${liveModels.length})` : vendor === 'free' ? 'Free' : vendor;
                 return (
                   <button
                     key={vendor}
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => setSubProvider(vendor)}
-                    className={`min-h-[32px] px-2.5 py-1 rounded text-[10px] font-semibold tracking-wider transition ${
-                      isSelected ? 'bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] text-white shadow-sm' : 'bg-white/5 hover:bg-white/10 text-white/60 hover:text-white'
+                    className={`min-h-[32px] px-3 py-1 rounded-full text-xs transition ${
+                      isSelected ? 'bg-action text-on-action' : 'bg-card text-ink-muted hover:text-ink'
                     }`}
                   >
                     {label}
@@ -280,11 +280,11 @@ export function AiProviderSettingsPanel() {
 
         {/* Step 3: model */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-mono">
-            <label htmlFor="ai-search" className="block text-white/70 uppercase tracking-wider text-[11px]">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="ai-search" className="block font-semibold text-ink">
               Step 3: Model
             </label>
-            {lastSyncedTime && modelsSource === 'live' && <span className="text-[10px] text-white/40">Synced {lastSyncedTime}</span>}
+            {lastSyncedTime && modelsSource === 'live' && <span className="text-xs text-ink-muted">Synced {lastSyncedTime}</span>}
           </div>
 
           {modelsError && (
@@ -292,20 +292,20 @@ export function AiProviderSettingsPanel() {
               title={modelsError.title}
               message={modelsError.message}
               remedy={modelsError.remedy}
-              actionLabel="RETRY"
+              actionLabel="Retry"
               onRetry={() => loadModels(provider, true)}
               className="!p-4"
             />
           )}
 
           {!modelsError && modelsSource === 'static' && (
-            <p role="status" className="text-[11px] text-amber-300 font-mono p-2.5 rounded bg-amber-500/10 border border-amber-500/20">
+            <p role="status" className="text-xs text-ink-soft p-2.5 rounded-sm bg-parchment">
               Showing a built-in list. These models are not verified with your key, so check the provider before relying on one.
             </p>
           )}
 
           {isLoadingModels && liveModels.length === 0 ? (
-            <div className="rounded border border-white/10 bg-[#010120]">
+            <div className="rounded-sm border border-hairline bg-parchment">
               <ModelListSkeleton rows={4} />
             </div>
           ) : (
@@ -317,13 +317,13 @@ export function AiProviderSettingsPanel() {
                   value={searchFilter}
                   onChange={(e) => setSearchFilter(e.target.value)}
                   placeholder="Search models (e.g. claude, llama, gpt-4o)"
-                  className="w-full min-h-[44px] pl-3 pr-3 py-2 rounded bg-[#010120] border border-white/10 text-xs text-white placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition font-mono"
+                  className="w-full min-h-[44px] pl-4 pr-4 py-2 rounded-full bg-parchment border border-hairline text-xs text-ink placeholder:text-ink-muted focus:outline-none transition font-mono"
                 />
               </div>
 
               {filteredModels.length === 0 ? (
-                <div className="p-4 rounded border border-dashed border-white/15 bg-[#010120]/60 text-center space-y-2">
-                  <p className="text-xs text-white/60 font-mono">
+                <div className="p-4 rounded-lg border border-dashed border-hairline bg-parchment text-center space-y-2">
+                  <p className="text-xs text-ink-muted">
                     {liveModels.length === 0 ? 'No models are available for this provider yet.' : 'No models match these filters.'}
                   </p>
                   {(searchFilter || subProvider !== 'all') && (
@@ -333,7 +333,7 @@ export function AiProviderSettingsPanel() {
                         setSearchFilter('');
                         setSubProvider('all');
                       }}
-                      className="min-h-[36px] px-3 rounded border border-white/15 text-[11px] font-mono uppercase tracking-wider text-[#c8f6f9] hover:bg-white/5"
+                      className="inline-flex items-center justify-center min-h-[36px] rounded-full border border-action text-action bg-transparent px-[22px] py-[11px] font-normal text-xs transition"
                     >
                       Clear filters
                     </button>
@@ -345,7 +345,7 @@ export function AiProviderSettingsPanel() {
                   value={selectedModel}
                   onChange={(e) => void pickModel(e.target.value)}
                   size={Math.min(Math.max(filteredModels.length, 3), 8)}
-                  className="w-full px-3 py-2 rounded bg-[#010120] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition font-mono"
+                  className="w-full px-3 py-2 rounded-sm bg-parchment border border-hairline text-xs text-ink focus:outline-none transition font-mono"
                 >
                   {filteredModels.map((m) => (
                     <option key={m.id} value={m.id} className="py-1 px-2">
@@ -359,22 +359,22 @@ export function AiProviderSettingsPanel() {
           )}
 
           {checkMsg && (
-            <p role="status" className="text-[12px] font-mono text-[#c8f6f9]">{checkMsg}</p>
+            <p role="status" className="text-xs text-action">{checkMsg}</p>
           )}
 
           {selectedIsFree && <FreeModelNotice />}
 
-          <div className="p-2.5 rounded bg-[#010120] border border-white/10 text-[11px] font-mono flex items-center justify-between gap-2">
-            <span className="text-white/50 uppercase tracking-wider shrink-0">Selected</span>
-            <span className="text-[#c8f6f9] font-semibold truncate">{selectedModel}</span>
+          <div className="p-2.5 rounded-sm bg-parchment text-xs flex items-center justify-between gap-2">
+            <span className="text-ink-muted shrink-0">Selected</span>
+            <span className="text-action font-semibold font-mono truncate">{selectedModel}</span>
           </div>
         </div>
 
         {/* API key */}
-        <div className="space-y-1.5 font-mono">
-          <label htmlFor="ai-key" className="block text-xs uppercase tracking-wider text-white/70">
+        <div className="space-y-1.5">
+          <label htmlFor="ai-key" className="block text-xs font-semibold text-ink">
             {providerLabel} API key{' '}
-            {savedKeyMatchesProvider && <span className="text-white/50 normal-case">(leave blank to keep the saved key)</span>}
+            {savedKeyMatchesProvider && <span className="font-normal text-ink-muted">(leave blank to keep the saved key)</span>}
           </label>
           <input
             id="ai-key"
@@ -385,9 +385,9 @@ export function AiProviderSettingsPanel() {
             onChange={(e) => setApiKey(e.target.value)}
             placeholder={savedKeyMatchesProvider ? 'Key attached. Paste a new one to replace it.' : 'Paste your API key'}
             aria-describedby="ai-key-help"
-            className="w-full min-h-[44px] px-4 py-2.5 rounded bg-[#010120] border border-white/10 text-xs text-white font-mono placeholder-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ef2cc1] transition"
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-sm bg-parchment border border-hairline text-xs text-ink font-mono placeholder:text-ink-muted focus:outline-none transition"
           />
-          <p id="ai-key-help" className="text-[11px] text-white/45 font-sans">
+          <p id="ai-key-help" className="text-xs text-ink-muted">
             Stored encrypted. Never shown again after saving. Only sent to {providerLabel}.
           </p>
         </div>
@@ -396,13 +396,13 @@ export function AiProviderSettingsPanel() {
           <ErrorState title={saveError.title} message={saveError.message} remedy={saveError.remedy} className="!p-4" />
         )}
         {formError && (
-          <p role="alert" className="text-xs text-rose-400 font-mono">
+          <p role="alert" className="text-xs text-danger">
             {formError}
           </p>
         )}
 
         {saved && (
-          <p role="status" className="text-xs text-[#c8f6f9] font-mono uppercase tracking-wider">
+          <p role="status" className="text-xs text-success">
             Key checked and saved. Provider and model updated.
           </p>
         )}
@@ -410,7 +410,7 @@ export function AiProviderSettingsPanel() {
         <button
           type="submit"
           disabled={isChecking}
-          className="w-full min-h-[44px] py-3 px-4 rounded text-xs font-mono uppercase tracking-wider font-semibold bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] hover:opacity-90 disabled:opacity-60 text-white transition shadow-md shadow-[#ef2cc1]/20 active:scale-[0.99]"
+          className="w-full inline-flex items-center justify-center min-h-[44px] rounded-full bg-action hover:bg-action-focus disabled:opacity-60 text-on-action px-[22px] py-[11px] font-normal text-xs transition"
         >
           {isChecking ? 'Checking key with provider…' : savedKeyMatchesProvider && !apiKey.trim() ? 'Save model' : 'Test and save key'}
         </button>

@@ -13,7 +13,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import os from 'node:os';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { runAgent } from '@/lib/agent/engine';
-import { isIntent } from '@/lib/agent/intent';
+import { parsePlanInput } from '@/lib/agent/plan';
 import { decrypt } from '@/lib/security/encryption';
 
 const PORT = Number(process.env.PORT) || 10000;
@@ -162,8 +162,7 @@ interface ClaimedJob {
     messages: { role: string; content: string }[];
     provider: string;
     model?: string;
-    mode?: string;
-    intent?: string;
+    approvedPlan?: unknown;
     repo?: string;
     branch?: string;
     githubUsername?: string | null;
@@ -242,8 +241,7 @@ async function runJob(client: SupabaseClient, job: ClaimedJob): Promise<void> {
       repo: job.payload.repo,
       branch: job.payload.branch,
       githubToken: secrets.githubToken,
-      mode: job.payload.mode,
-      intent: isIntent(job.payload.intent) ? job.payload.intent : undefined,
+      approvedPlan: parsePlanInput(job.payload.approvedPlan) ?? undefined,
       emit,
       signal: controller.signal,
     });

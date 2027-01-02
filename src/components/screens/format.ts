@@ -31,6 +31,8 @@ export function runStatusInfo(status: string | null | undefined): RunStatusInfo 
       return { label: 'Done, not verified', tone: 'attention' };
     case 'needs_input':
       return { label: 'Question', tone: 'attention' };
+    case 'awaiting_approval':
+      return { label: 'Plan ready', tone: 'attention' };
     case 'turn_limit_reached':
       return { label: 'Needs you', tone: 'attention' };
     case 'failed':
@@ -43,9 +45,9 @@ export function runStatusInfo(status: string | null | undefined): RunStatusInfo 
 }
 
 export const TONE_CLASS: Record<RunStatusInfo['tone'], string> = {
-  neutral: 'bg-white/10 text-white/80',
-  progress: 'bg-[#2997ff]/15 text-[#7fb8ff]',
-  success: 'bg-emerald-500/15 text-emerald-300',
-  attention: 'bg-amber-500/15 text-amber-300',
-  danger: 'bg-rose-500/15 text-rose-300',
+  neutral: 'bg-parchment text-ink-muted',
+  progress: 'bg-action/10 text-action',
+  success: 'bg-success/10 text-success',
+  attention: 'bg-action/10 text-action',
+  danger: 'bg-danger/10 text-danger',
 };

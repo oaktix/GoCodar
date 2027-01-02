@@ -29,22 +29,15 @@ const ITEMS: Array<{ id: Exclude<Section, 'project'>; label: string; iconPath: s
   },
 ];
 
-interface BottomNavProps {
-  section: Section;
-  onChange: (section: Exclude<Section, 'project'>) => void;
-}
-
 /**
- * Primary mobile navigation (PRD: Home, Projects, Activity, Settings). The project workspace counts as
- * "Projects" while it is open. Targets are 56px tall, and the bar respects the home-indicator area.
+ * Count of runs that need the user (answer or plan decision). Refreshes every minute and when the app
+ * comes back to the foreground. Disabled when signed out, so no requests are made.
  */
-export function BottomNav({ section, onChange }: BottomNavProps) {
-  const active = section === 'project' ? 'projects' : section;
+export function useNeedsYouCount(enabled: boolean): number {
   const [needsYou, setNeedsYou] = useState(0);
 
-  // Attention badge on Activity: runs waiting for an answer or a decision. Refreshes every minute and
-  // when the app comes back to the foreground. Signed-out users get no badge.
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     const load = () => {
       fetch('/api/agent/runs?limit=50', { cache: 'no-store' })
@@ -66,12 +59,28 @@ export function BottomNav({ section, onChange }: BottomNavProps) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, []);
+  }, [enabled]);
+
+  return enabled ? needsYou : 0;
+}
+
+interface BottomNavProps {
+  section: Section;
+  onChange: (section: Exclude<Section, 'project'>) => void;
+  needsYou: number;
+}
+
+/**
+ * Primary mobile navigation (Home, Projects, Activity, Settings). It is hidden inside a project, where the
+ * project's own tabs and back control take over. Targets are 56px tall, and the bar respects the home indicator.
+ */
+export function BottomNav({ section, onChange, needsYou }: BottomNavProps) {
+  const active = section === 'project' ? 'projects' : section;
 
   return (
     <nav
       aria-label="Primary"
-      className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-[#070724]/95 backdrop-blur-lg border-t border-white/10 grid grid-cols-4 font-sans select-none"
+      className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-card border-t border-hairline grid grid-cols-4 font-sans select-none"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {ITEMS.map((item) => {
@@ -83,10 +92,10 @@ export function BottomNav({ section, onChange }: BottomNavProps) {
             onClick={() => onChange(item.id)}
             aria-current={isActive ? 'page' : undefined}
             className={`relative flex flex-col items-center justify-center min-h-[60px] gap-1 px-1 transition-colors ${
-              isActive ? 'text-[#c8f6f9]' : 'text-white/60 active:text-white'
+              isActive ? 'text-action' : 'text-ink-muted active:text-ink'
             }`}
           >
-            {isActive && <span className="absolute top-0 inset-x-5 h-0.5 bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] rounded-full" />}
+            {isActive && <span className="absolute top-0 inset-x-5 h-0.5 bg-action rounded-full" />}
             <span className="relative">
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isActive ? 2.25 : 1.8} d={item.iconPath} />
@@ -94,13 +103,13 @@ export function BottomNav({ section, onChange }: BottomNavProps) {
               {item.id === 'activity' && needsYou > 0 && (
                 <span
                   aria-label={`${needsYou} need you`}
-                  className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#070724] text-[10px] font-bold font-mono leading-4 text-center"
+                  className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-action text-on-action text-xs font-semibold leading-4 text-center"
                 >
                   {needsYou}
                 </span>
               )}
             </span>
-            <span className="text-[11px] font-medium tracking-wide">{item.label}</span>
+            <span className="text-xs font-normal">{item.label}</span>
           </button>
         );
       })}

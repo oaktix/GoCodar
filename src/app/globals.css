@@ -1,45 +1,169 @@
 @import "tailwindcss";
 
+/*
+ * Apple design tokens (skills/upskill skills/awesome design-md/apple/DESIGN.md).
+ * One accent: Action Blue. Red and green are used only for errors and success.
+ * Light is the default. The theme provider toggles the .light / .dark class on <html>.
+ */
 @layer base {
-  :root {
-    --canvas-dark: #010120;
-    --canvas-surface: #070724;
-    --canvas-surface-soft: #121334;
-    --text-primary: #ffffff;
-    --text-muted: #959494;
-    --accent-orange: #fc4c02;
-    --accent-magenta: #ef2cc1;
-    --accent-periwinkle: #bdbbff;
-    --accent-mint: #c8f6f9;
-    --together-gradient: linear-gradient(135deg, #fc4c02 0%, #ef2cc1 50%, #bdbbff 100%);
-    --hairline: rgba(255, 255, 255, 0.08);
+  :root,
+  .light {
+    --canvas: #ffffff;
+    --parchment: #f5f5f7;
+    --surface: #fafafc;
+    --card: #ffffff;
+    --ink: #1d1d1f;
+    --ink-soft: #333333;
+    --ink-muted: #7a7a7a;
+    --hairline: rgba(0, 0, 0, 0.08);
+    --action: #0066cc;
+    --action-focus: #0071e3;
+    --action-tint: rgba(0, 102, 204, 0.08);
+    --on-action: #ffffff;
+    --danger: #ff3b30;
+    --success: #34c759;
+    --shadow-product: rgba(0, 0, 0, 0.22) 3px 5px 30px 0px;
 
-    /* System legacy map for compatibility */
-    --bg-primary: #010120;
-    --bg-surface: #070724;
-    --bg-card: #0d0e2c;
-    --border-color: rgba(255, 255, 255, 0.08);
-    --accent-color: #ef2cc1;
+    /* Legacy names still used by older components. They resolve to the Apple tokens above. */
+    --bg-primary: var(--canvas);
+    --bg-surface: var(--parchment);
+    --bg-card: var(--card);
+    --text-primary: var(--ink);
+    --text-secondary: var(--ink-muted);
+    --border-color: var(--hairline);
+    --accent-color: var(--action);
+    --accent-hover: var(--action-focus);
+    --accent-bg: var(--action-tint);
+  }
+
+  .dark {
+    --canvas: #000000;
+    --parchment: #272729;
+    --surface: #2a2a2c;
+    --card: #272729;
+    --ink: #ffffff;
+    --ink-soft: #cccccc;
+    --ink-muted: #cccccc;
+    --hairline: rgba(255, 255, 255, 0.12);
+    --action: #2997ff;
+    --action-focus: #2997ff;
+    --action-tint: rgba(41, 151, 255, 0.16);
+    --on-action: #ffffff;
+    --danger: #ff453a;
+    --success: #30d158;
   }
 }
 
-body {
-  background-color: #010120;
-  color: #ffffff;
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
-  overflow-x: hidden;
-  letter-spacing: -0.012em;
+/* Expose the tokens as Tailwind utilities: bg-canvas, text-ink, border-hairline, text-danger, ... */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-parchment: var(--parchment);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-muted: var(--ink-muted);
+  --color-hairline: var(--hairline);
+  --color-action: var(--action);
+  --color-action-focus: var(--action-focus);
+  --color-on-action: var(--on-action);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+
+  /* Sky Link Blue: links on dark tiles only. Action Blue would disappear there. */
+  --color-sky: #2997ff;
+
+  /* Fixed dark tiles from the spec. They stay dark in both modes, like Apple's product sections. */
+  --color-tile-black: #000000;
+  --color-tile-dark: #272729;
+  --color-tile-dark-2: #2a2a2c;
+  --color-on-tile: #ffffff;
+  --color-on-tile-muted: #cccccc;
+
+  --font-sans: var(--font-geist-sans), system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, Menlo, monospace;
+
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 18px;
 }
 
-/* Monospace labels & eyebrows following Together.ai spec */
-.font-together-mono {
-  font-family: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    font-size: 17px;
+    line-height: 1.47;
+    letter-spacing: -0.022em; /* Apple body tracking: -0.374px at 17px */
+    overflow-x: hidden;
+  }
+
+  /* Headlines: weight 600, tight tracking that loosens as the size drops. */
+  h1 {
+    font-weight: 600;
+    font-size: 56px;
+    line-height: 1.07;
+    letter-spacing: -0.005em;
+  }
+  h2 {
+    font-weight: 600;
+    font-size: 40px;
+    line-height: 1.1;
+    letter-spacing: 0;
+  }
+  h3 {
+    font-weight: 600;
+    font-size: 21px;
+    line-height: 1.19;
+    letter-spacing: 0.011em;
+  }
+  h4,
+  h5,
+  h6 {
+    font-weight: 600;
+    font-size: 17px;
+    line-height: 1.24;
+    letter-spacing: -0.022em;
+  }
+
+  /* Smaller text keeps the looser tracking from the spec. */
+  small,
+  .text-xs {
+    letter-spacing: -0.012em;
+  }
+
+  button,
+  a {
+    transition-property: transform, background-color, opacity, border-color, color;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
+    touch-action: manipulation;
+  }
+
+  /* Apple press state: every button scales to 95%. */
+  button:active:not(:disabled),
+  a[role="button"]:active {
+    transform: scale(0.95);
+  }
+
+  /* Keyboard focus must always be visible. Focus Blue from the spec. */
+  :focus-visible {
+    outline: 2px solid var(--action-focus);
+    outline-offset: 2px;
+  }
 }
 
 /* Lenis smooth scrolling recommendations */
-html.lenis, html.lenis body {
+html.lenis,
+html.lenis body {
   height: auto;
 }
 .lenis.lenis-smooth {
@@ -55,89 +179,32 @@ html.lenis, html.lenis body {
   pointer-events: none;
 }
 
-/* Together.ai Obsidian Grid Texture */
-.bg-together-grid {
-  background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-  background-size: 32px 32px;
+/* The one product shadow. Only for product imagery resting on a surface. */
+.shadow-product {
+  box-shadow: var(--shadow-product);
 }
 
-/* Three-color brand gradient utilities */
-.bg-together-gradient {
-  background: linear-gradient(135deg, #fc4c02 0%, #ef2cc1 52%, #bdbbff 100%);
+/* Frosted bar (sub-nav, sticky bars). */
+.frosted {
+  background-color: color-mix(in srgb, var(--parchment) 80%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
 }
 
-.text-together-gradient {
-  background: linear-gradient(135deg, #fc4c02 0%, #ef2cc1 52%, #bdbbff 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-/* Shimmer Lightbeam Keyframes */
-@keyframes shimmerPass {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(200%); }
-}
-
-.animate-shimmer {
-  animation: shimmerPass 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-/* Pulse Glow Keyframes */
-@keyframes pulseGlow {
-  0%, 100% { opacity: 0.6; filter: drop-shadow(0 0 12px rgba(239, 44, 193, 0.3)); }
-  50% { opacity: 1; filter: drop-shadow(0 0 24px rgba(252, 76, 2, 0.5)); }
-}
-
-.animate-pulse-glow {
-  animation: pulseGlow 2.5s ease-in-out infinite;
-}
-
-/* Subtle sleek scrollbar for code/chat */
+/* Scrollbar: neutral, quiet. */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(1, 1, 32, 0.6);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--hairline);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(239, 44, 193, 0.4);
-}
-
-/* Base interaction defaults. Inside @layer base so Tailwind utilities (e.g. transition-colors) still win. */
-@layer base {
-  html {
-    -webkit-text-size-adjust: 100%;
-    text-size-adjust: 100%;
-  }
-
-  button,
-  a {
-    transition-property: transform, background-color, opacity, border-color, color;
-    transition-duration: 140ms;
-    transition-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
-    touch-action: manipulation;
-  }
-
-  /* Press feedback only where a finger or pen is used; avoid sticky hover-scale on desktop. */
-  @media (hover: none) {
-    button:active,
-    a:active {
-      transform: scale(0.98);
-    }
-  }
-
-  /* Keyboard focus must always be visible. */
-  :focus-visible {
-    outline: 2px solid #c8f6f9;
-    outline-offset: 2px;
-  }
+  background: var(--ink-muted);
 }
 
 /* Reduced motion: stop decorative animation and long transitions for users who asked for less motion. */
