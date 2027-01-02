@@ -98,7 +98,7 @@ const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'write_file',
-      description: 'Write or update a file in the repository and commit the change to GitHub. Use this to actually apply code changes.',
+      description: 'Write or update a file in the repository. The change is staged and committed once, together with the rest of the approved plan. Use this to apply code changes.',
       parameters: {
         type: 'object',
         properties: {
@@ -421,11 +421,20 @@ async function executeTool(
   repo: string,
   branch: string,
   token: string | undefined,
-  opts: { allowWrite: boolean; stage: (path: string, content: string) => void }
+  opts: {
+    allowWrite: boolean;
+    stage: (path: string, content: string) => void;
+    /** Returns staged (not yet committed) content for a path, so later steps read their own edits. */
+    readOverlay?: (path: string) => string | undefined;
+  }
 ): Promise<string> {
   switch (name) {
-    case 'read_file':
+    case 'read_file': {
+      const cleanRead = String(args.path ?? '').replace(/^\//, '');
+      const staged = opts.readOverlay?.(cleanRead);
+      if (staged !== undefined) return staged;
       return readFile(repo, args.path, branch, token);
+    }
     case 'list_files':
       const files = await listFiles(repo, args.directory || '', branch, token);
       return files.length ? files.join('\n') : 'Empty directory.';
@@ -452,7 +461,7 @@ async function executeTool(
           return `Staged ${cleanPath} for commit (local fallback note: ${err.message}).`;
         }
       }
-      return `Staged ${cleanPath}. It will be committed to ${branch} atomically with the other changes in this batch.`;
+      return `Staged ${cleanPath}. Staged files are committed together, once, when the run finishes or pauses.`;
     }
     default:
       return `Unknown tool: ${name}`;
@@ -1042,7 +1051,7 @@ ${planText}
 
 Rules:
 - Later turns: the Worker's FEEDBACK appears in the conversation. If an approved step is still unfinished, assign it.
-- Reply DONE only when the Worker's latest FEEDBACK confirms that real files were written and committed for the plan.
+- Reply DONE only when the Worker's latest FEEDBACK confirms that real files were written for every approved step. Do not stop between steps to ask for permission. The steps run in order, and the changes are committed once at the end.
 - Reply with EXACTLY ONE line starting with one of these prefixes:
   TASK: <one specific task for the Worker>
   DONE: <short summary of what changed>
@@ -1058,7 +1067,7 @@ ${planText}
 
 CRITICAL EXECUTION RULES:
 1. Read the relevant files FIRST with read_file / list_files / search_code when you need their current content.
-2. Apply changes with write_file or create_file. They commit to GitHub. Always write complete files, never partial snippets.
+2. Apply changes with write_file or create_file. Writes are staged for the whole plan and committed together at the end. Always write complete files, never partial snippets. Later steps can read files you already changed.
 3. If tool calls are unavailable, output each file as a fenced code block whose first line is a comment with its path:
 \`\`\`typescript
 // path/to/file.tsx
@@ -1131,15 +1140,30 @@ CRITICAL EXECUTION RULES:
         let taskThreadStarted = false;
         let emptyReplies = 0;
 
-        // Staged writes are flushed as ONE atomic commit per worker turn.
+        // Writes are staged for the whole run and committed ONCE, when the run finishes or pauses.
+        // Every approved step runs against the same staged set, so the user reviews one complete change.
         const stagedWrites: Array<{ path: string; content: string }> = [];
+        /** Every path the run has changed, staged or committed. Drives the "did anything change" checks. */
+        const changedPaths = new Set<string>();
         const stageWrite = (filePath: string, content: string) => {
           stagedWrites.push({ path: filePath, content });
+          changedPaths.add(filePath);
+          forcedAssignments = 0;
+        };
+        const readOverlay = (filePath: string): string | undefined => {
+          for (let i = stagedWrites.length - 1; i >= 0; i--) {
+            if (stagedWrites[i].path === filePath) return stagedWrites[i].content;
+          }
+          return undefined;
         };
 
         const flushStagedWrites = async (label: string): Promise<boolean> => {
           if (!stagedWrites.length) return true;
-          const files = stagedWrites.splice(0, stagedWrites.length);
+          // Last write to a path wins, so a file edited in two steps is committed once with its final content.
+          const byPath = new Map<string, string>();
+          for (const w of stagedWrites) byPath.set(w.path, w.content);
+          stagedWrites.splice(0, stagedWrites.length);
+          const files = Array.from(byPath, ([p, content]) => ({ path: p, content }));
           if (!repo || !effectiveGithubToken) {
             for (const f of files) {
               try {
@@ -1328,6 +1352,8 @@ CRITICAL EXECUTION RULES:
         // The agent asked the user a question. The run stops here in a paused state. The user's reply
         // starts a new run from the same conversation, so nothing is lost and nothing keeps running.
         const pauseForInput = async (question: string) => {
+          // Pausing ends this run, so the work done so far is committed now. The user can review it before the next run.
+          await flushStagedWrites('agent paused for input');
           const text = question.trim().slice(0, 1500) || 'The agent needs more information before it continues.';
           enqueue({ type: 'needs_input', question: text });
           await updateRunLog(runLogId, {
@@ -1380,7 +1406,12 @@ CRITICAL EXECUTION RULES:
         };
 
         const completeRun = async (rawSummary: string) => {
+          // All approved steps are done: commit the whole change set once, before reporting on it.
+          const committed = await flushStagedWrites('agent run');
           let summary = rawSummary;
+          if (!committed) {
+            summary += '\n\nWarning: the changes could not be committed. Nothing was written to the branch.';
+          }
           if (writtenFileCount === 0) {
             summary += '\n\nWarning: the run finished without writing any files.';
           } else {
@@ -1603,6 +1634,7 @@ CRITICAL EXECUTION RULES:
                   toolResult = await executeTool(toolName, toolArgs, repo || '', activeBranch, effectiveGithubToken, {
                     allowWrite: true,
                     stage: stageWrite,
+                    readOverlay,
                   });
                   consecutiveToolErrors = 0;
                   enqueue({ type: 'tool_result', tool: toolName, id: tc.id, result: toolResult });
@@ -1640,8 +1672,7 @@ CRITICAL EXECUTION RULES:
                 workerToolsDisabled = true;
               }
 
-              // Flush this turn's staged files as one atomic commit.
-              await flushStagedWrites('worker batch');
+              // Writes stay staged until the run ends or pauses.
               continue;
             }
           }
@@ -1686,7 +1717,7 @@ CRITICAL EXECUTION RULES:
                   result: 'No commitable file blocks found.',
                 });
               }
-              await flushStagedWrites('agent update');
+
             }
 
             // Split the worker's reply into FEEDBACK + proposed TASKS list, and hand
@@ -1712,9 +1743,6 @@ CRITICAL EXECUTION RULES:
             history.push({ role: 'user', content: `WORKER REPORT:\n${handoff}` });
             await streamWords(feedback);
 
-            // Flush this turn's staged files as one atomic commit.
-            await flushStagedWrites('worker batch');
-
             enqueue({
               type: 'task_completed',
               taskIndex: currentTaskIndex,
@@ -1731,10 +1759,10 @@ CRITICAL EXECUTION RULES:
             }
 
             // Nothing was written yet: do NOT return control to the orchestrator. Make the worker implement now.
-            if (writtenFileCount === 0 && forcedAssignments < 6) {
+            if (changedPaths.size === 0 && forcedAssignments < 6) {
               forcedAssignments++;
               const fallbackTask = preloadedPlanTasks[currentTaskIndex] || lastUserPrompt;
-              assignToWorker(`IMPLEMENT NOW - You have read and inspected the codebase. Now modify or create the necessary files with write_file/create_file and commit them. Task: ${fallbackTask}`);
+              assignToWorker(`IMPLEMENT NOW - You have read and inspected the codebase. Now modify or create the necessary files with write_file/create_file. Task: ${fallbackTask}`);
               continue;
             }
 
@@ -1752,11 +1780,11 @@ CRITICAL EXECUTION RULES:
           // The run is not "done" if nothing was ever written or approved steps remain. Force an implementation task instead.
           const forceImplementIfNeeded = (): boolean => {
             const remaining = pendingTasks.length + taskSet.length;
-            if (writtenFileCount === 0 || remaining > 0) {
+            if (changedPaths.size === 0 || remaining > 0) {
               if (forcedAssignments < 6) {
                 forcedAssignments++;
                 const next = takeNextPending() || lastUserPrompt;
-                assignToWorker(`IMPLEMENT NOW - You have enough context. Modify/create the necessary files now with write_file/create_file and commit them. Task: ${next}`);
+                assignToWorker(`IMPLEMENT NOW - You have enough context. Modify/create the necessary files now with write_file/create_file. Task: ${next}`);
                 return true;
               }
             }
@@ -1792,8 +1820,11 @@ CRITICAL EXECUTION RULES:
           continue;
         }
 
+        // Any path that leaves the loop early (model error, empty reply, cancel excluded) still commits what was staged.
+        if (!input.signal?.aborted) await flushStagedWrites('agent run ended');
+
         if (turn >= MAX_ROUNDS) {
-          if (writtenFileCount > 0) {
+          if (changedPaths.size > 0) {
             await completeRun('Completed assigned implementation tasks within serverless budget. Changes are committed to the agent branch.');
           } else {
             // The approved plan stays approved. Resuming runs the steps that are still left.
