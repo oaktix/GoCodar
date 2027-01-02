@@ -30,25 +30,31 @@ export function acceptsTemperature(provider: string, model: string): boolean {
   return true;
 }
 
+export interface SamplingOptions {
+  temperature?: number;
+  maxTokens?: number;
+}
+
 /** Fields for an OpenAI-compatible chat request (OpenAI, OpenRouter, Gemini's compat endpoint). */
-export function openAiCompatParams(provider: string, model: string): Record<string, number> {
+export function openAiCompatParams(
+  provider: string,
+  model: string,
+  opts: SamplingOptions = {}
+): Record<string, number> {
   const out: Record<string, number> = {};
   const reasoning =
     (provider === 'openai' && OPENAI_REASONING.some((re) => re.test(bare(model)))) ||
     (provider === 'openrouter' && model.startsWith('openai/') && OPENAI_REASONING.some((re) => re.test(bare(model))));
-  if (reasoning) {
-    out.max_completion_tokens = OUTPUT_TOKENS;
-  } else {
-    out.max_tokens = OUTPUT_TOKENS;
-  }
-  if (acceptsTemperature(provider, model)) out.temperature = 0.1;
+  const tokenKey = reasoning ? 'max_completion_tokens' : 'max_tokens';
+  out[tokenKey] = opts.maxTokens ?? OUTPUT_TOKENS;
+  if (acceptsTemperature(provider, model)) out.temperature = opts.temperature ?? 0.1;
   return out;
 }
 
 /** Fields for an Anthropic Messages request. */
-export function anthropicParams(model: string): Record<string, number> {
-  const out: Record<string, number> = { max_tokens: OUTPUT_TOKENS };
-  if (acceptsTemperature('anthropic', model)) out.temperature = 0.1;
+export function anthropicParams(model: string, opts: SamplingOptions = {}): Record<string, number> {
+  const out: Record<string, number> = { max_tokens: opts.maxTokens ?? OUTPUT_TOKENS };
+  if (acceptsTemperature('anthropic', model)) out.temperature = opts.temperature ?? 0.1;
   return out;
 }
 

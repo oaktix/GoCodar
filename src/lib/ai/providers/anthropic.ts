@@ -1,6 +1,7 @@
 import { ANTHROPIC_MODELS } from '../models';
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
-import { anthropicParams } from '../request-params';
+import { anthropicParams, fetchModel } from '../request-params';
+import { sanitizeModel } from '../defaults';
 
 export class AnthropicAdapter implements AIProviderAdapter {
   async validateCredential(apiKey: string): Promise<boolean> {
@@ -70,7 +71,8 @@ export class AnthropicAdapter implements AIProviderAdapter {
     const systemMsg = request.messages.find(m => m.role === 'system')?.content;
     const userMsgs = request.messages.filter(m => m.role !== 'system');
 
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const model = sanitizeModel('anthropic', request.model);
+    const res = await fetchModel('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
@@ -78,12 +80,10 @@ export class AnthropicAdapter implements AIProviderAdapter {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: request.model,
-        max_tokens: request.maxTokens ?? 4096,
+        model,
         system: systemMsg,
         messages: userMsgs,
-        // Only the temperature rule comes from the helper; the caller's max_tokens is kept.
-        ...(anthropicParams(request.model).temperature !== undefined ? { temperature: request.temperature ?? 0.1 } : {}),
+        ...anthropicParams(model, { temperature: request.temperature, maxTokens: request.maxTokens }),
       }),
     });
 
@@ -109,7 +109,8 @@ export class AnthropicAdapter implements AIProviderAdapter {
     const systemMsg = request.messages.find(m => m.role === 'system')?.content;
     const userMsgs = request.messages.filter(m => m.role !== 'system');
 
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    const model = sanitizeModel('anthropic', request.model);
+    const res = await fetchModel('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
@@ -117,10 +118,10 @@ export class AnthropicAdapter implements AIProviderAdapter {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: request.model,
-        max_tokens: request.maxTokens ?? 4096,
+        model,
         system: systemMsg,
         messages: userMsgs,
+        ...anthropicParams(model, { temperature: request.temperature, maxTokens: request.maxTokens }),
         stream: true,
       }),
     });

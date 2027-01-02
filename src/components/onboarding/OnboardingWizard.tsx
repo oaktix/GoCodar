@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { PROVIDER_MODELS_MAP, AiModelOption } from '@/lib/ai/models';
-import { DEFAULT_CLIENT_OPENROUTER_MODEL } from '@/lib/ai/defaults';
+import { DEFAULT_FALLBACK_MODEL, PROVIDER_DEFAULT_MODEL, sanitizeModel } from '@/lib/ai/defaults';
 import { fetchProviderModels, validateProviderKey } from '@/lib/ai/models-fetcher';
 import { UiError } from '@/lib/errors/ui-errors';
 import { isSupabaseSecretKey } from '@/lib/supabase/user-client';
@@ -47,7 +47,7 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
   const [selectedBranch, setSelectedBranchState] = useState(user?.selectedBranch || 'main');
 
   const [aiProvider, setAiProvider] = useState(user?.aiProvider || 'openrouter');
-  const [selectedModel, setSelectedModel] = useState(user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL);
+  const [selectedModel, setSelectedModel] = useState(() => sanitizeModel(aiProvider, user?.aiModel));
   const [aiKey, setAiKey] = useState('');
   const [liveModels, setLiveModels] = useState<AiModelOption[]>(() => PROVIDER_MODELS_MAP[aiProvider] || []);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -440,7 +440,11 @@ export function OnboardingWizard({ onComplete }: OnboardingWizardProps) {
                   id="ob-provider"
                   value={aiProvider}
                   onChange={(e) => {
-                    setAiProvider(e.target.value);
+                    const next = e.target.value;
+                    setAiProvider(next);
+                    // Switching provider moves to that provider's current default model.
+                    setSelectedModel(PROVIDER_DEFAULT_MODEL[next] ?? DEFAULT_FALLBACK_MODEL);
+                    setLiveModels(PROVIDER_MODELS_MAP[next] || []);
                     setErrorMsg(null);
                   }}
                   className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] transition"

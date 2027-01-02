@@ -1,5 +1,7 @@
 import { OPENAI_MODELS } from '../models';
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
+import { openAiCompatParams, fetchModel } from '../request-params';
+import { sanitizeModel } from '../defaults';
 
 export class OpenAIAdapter implements AIProviderAdapter {
   async validateCredential(apiKey: string): Promise<boolean> {
@@ -75,17 +77,17 @@ export class OpenAIAdapter implements AIProviderAdapter {
   }
 
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const model = sanitizeModel('openai', request.model);
+    const res = await fetchModel('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: request.model,
+        model,
         messages: request.messages,
-        temperature: request.temperature ?? 0.7,
-        max_tokens: request.maxTokens,
+        ...openAiCompatParams('openai', model, { temperature: request.temperature, maxTokens: request.maxTokens }),
       }),
     });
 
@@ -108,16 +110,17 @@ export class OpenAIAdapter implements AIProviderAdapter {
   }
 
   async *stream(apiKey: string, request: AIRequest): AsyncIterable<AIStreamEvent> {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const model = sanitizeModel('openai', request.model);
+    const res = await fetchModel('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: request.model,
+        model,
         messages: request.messages,
-        temperature: request.temperature ?? 0.7,
+        ...openAiCompatParams('openai', model, { temperature: request.temperature, maxTokens: request.maxTokens }),
         stream: true,
       }),
     });

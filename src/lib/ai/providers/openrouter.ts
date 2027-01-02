@@ -1,6 +1,7 @@
 import { AIProviderAdapter, AIRequest, AIResponse, AIStreamEvent, ModelMetaData } from '../types';
 import { DEFAULT_SERVER_OPENROUTER_MODEL } from '../defaults';
 import { PROVIDER_MODELS_MAP } from '../models';
+import { openAiCompatParams, fetchModel } from '../request-params';
 
 function parseCtx(s?: string): number | undefined {
   if (!s) return undefined;
@@ -64,7 +65,7 @@ export class OpenRouterAdapter implements AIProviderAdapter {
   async chat(apiKey: string, request: AIRequest): Promise<AIResponse> {
     const targetModel = request.model || DEFAULT_SERVER_OPENROUTER_MODEL;
 
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const res = await fetchModel('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -75,8 +76,7 @@ export class OpenRouterAdapter implements AIProviderAdapter {
       body: JSON.stringify({
         model: targetModel,
         messages: request.messages,
-        temperature: request.temperature ?? 0.7,
-        max_tokens: request.maxTokens,
+        ...openAiCompatParams('openrouter', targetModel, { temperature: request.temperature, maxTokens: request.maxTokens }),
       }),
     });
 
@@ -101,7 +101,8 @@ export class OpenRouterAdapter implements AIProviderAdapter {
   }
 
   async *stream(apiKey: string, request: AIRequest): AsyncIterable<AIStreamEvent> {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const streamModel = request.model || DEFAULT_SERVER_OPENROUTER_MODEL;
+    const res = await fetchModel('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -110,9 +111,9 @@ export class OpenRouterAdapter implements AIProviderAdapter {
         'X-Title': 'GoCodar IDE',
       },
       body: JSON.stringify({
-        model: request.model || DEFAULT_SERVER_OPENROUTER_MODEL,
+        model: streamModel,
         messages: request.messages,
-        temperature: request.temperature ?? 0.7,
+        ...openAiCompatParams('openrouter', streamModel, { temperature: request.temperature, maxTokens: request.maxTokens }),
         stream: true,
       }),
     });

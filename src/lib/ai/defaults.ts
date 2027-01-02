@@ -1,4 +1,4 @@
-export const DEFAULT_FALLBACK_MODEL = 'google/gemma-4-31b-it:free';
+export const DEFAULT_FALLBACK_MODEL = 'anthropic/claude-sonnet-5.6';
 
 export const OPENAI_COMPATIBLE_ENDPOINTS: Record<string, string> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -15,7 +15,7 @@ export const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
   openrouter: DEFAULT_FALLBACK_MODEL,
   openai: 'gpt-6.2-sol',
   anthropic: 'claude-sonnet-5-6',
-  gemini: 'gemini-3.8-flash',
+  gemini: 'gemini-4-carbon',
 };
 
 // Model defaults are constants: there is no platform AI key, so no platform model env var is needed.
