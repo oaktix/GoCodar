@@ -17,13 +17,17 @@ interface FileDiff {
   patch?: string;
 }
 
+/** One committed batch (or a commit opened from history). Keyed by commit SHA. */
 interface LiveActivity {
   id: string;
-  path: string;
+  files: string[];
   sha?: string;
+  branch?: string;
   timestamp: number;
-  status: 'pending' | 'loading' | 'done' | 'error';
+  status: 'loading' | 'done' | 'error';
   diffs?: FileDiff[];
+  /** Why the diff could not be loaded. Shown to the user, not just a generic failure. */
+  error?: string;
 }
 
 interface CommitInfo {
@@ -96,8 +100,15 @@ function DiffViewer({ diffs }: { diffs: FileDiff[] }) {
 
 // -- Main Component -------------------------------------------------------------
 
+function pluralFiles(n: number): string {
+  return `${n} ${n === 1 ? 'file' : 'files'}`;
+}
+
 export function GitDeployPanel() {
-  const { user } = useAuth();
+  const { user, loginWithGitHub } = useAuth();
+  // Browser GitHub calls need the session's GitHub token. Without it nothing below can load.
+  const hasGitHubSession = Boolean(user?.githubAccessToken);
+  const [commitsError, setCommitsError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'live' | 'commits' | 'status'>('live');
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
@@ -119,13 +130,19 @@ export function GitDeployPanel() {
   }, [isAgentActive]);
 
   const fetchCommits = useCallback(async () => {
-    if (!user?.githubAccessToken || !user?.selectedRepo) return;
+    const token = user?.githubAccessToken;
+    const repo = user?.selectedRepo;
+    if (!token || !repo) return;
     try {
       const res = await fetch(
-        `https://api.github.com/repos/${user.selectedRepo}/commits?per_page=20`,
-        { headers: { Authorization: `Bearer ${user.githubAccessToken}`, Accept: 'application/vnd.github.v3+json' } }
+        `https://api.github.com/repos/${repo}/commits?per_page=20`,
+        { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.v3+json' } }
       );
-      if (!res.ok) return;
+      if (!res.ok) {
+        setCommitsError(res.status === 401 ? 'GitHub session expired. Reconnect GitHub.' : `GitHub returned ${res.status} for the commit history.`);
+        return;
+      }
+      setCommitsError(null);
       const data = await res.json();
       if (Array.isArray(data)) {
         setCommits(data.map((c: any) => ({
@@ -140,11 +157,13 @@ export function GitDeployPanel() {
   }, [user?.githubAccessToken, user?.selectedRepo]);
 
   const fetchDiff = useCallback(async (sha: string, activityId: string) => {
-    if (!user?.githubAccessToken || !user?.selectedRepo) return;
+    const token = user?.githubAccessToken;
+    const repo = user?.selectedRepo;
+    if (!token || !repo) return;
     try {
       const res = await fetch(
-        `https://api.github.com/repos/${user.selectedRepo}/commits/${sha}`,
-        { headers: { Authorization: `Bearer ${user.githubAccessToken}`, Accept: 'application/vnd.github.v3+json' } }
+        `https://api.github.com/repos/${repo}/commits/${sha}`,
+        { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.v3+json' } }
       );
       if (!res.ok) throw new Error('bad response');
       const data = await res.json();
@@ -155,8 +174,9 @@ export function GitDeployPanel() {
         patch: f.patch,
       }));
       setActivities((prev) => prev.map((a) => a.id === activityId ? { ...a, status: 'done', diffs } : a));
-    } catch {
-      setActivities((prev) => prev.map((a) => a.id === activityId ? { ...a, status: 'error' } : a));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not fetch the diff.';
+      setActivities((prev) => prev.map((a) => a.id === activityId ? { ...a, status: 'error', error: message } : a));
     }
   }, [user?.githubAccessToken, user?.selectedRepo]);
 
@@ -170,25 +190,26 @@ export function GitDeployPanel() {
       const { tool } = (e as CustomEvent).detail;
       setAgentTool(tool);
     };
-    const onFileWritten = (e: Event) => {
-      const { path, sha, timestamp } = (e as CustomEvent).detail;
-      const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-setActivities((prev) => [{
-        id, path: path || 'unknown path', sha, timestamp: timestamp || Date.now(),
-        status: sha ? 'loading' : 'pending', diffs: undefined,
-      } as LiveActivity, ...prev].slice(0, 60));
+    // One event per committed batch. Its SHA is the activity key, so the diff can be re-fetched later.
+    const onCommit = (e: Event) => {
+      const { sha, files, branch, timestamp } = (e as CustomEvent).detail as {
+        sha: string; files: string[]; branch: string; timestamp: number;
+      };
+      setActivities((prev) => [{
+        id: sha, files, sha, branch, timestamp, status: 'loading' as const,
+      }, ...prev.filter((a) => a.id !== sha)].slice(0, 60));
       setActiveTab('live');
-      setExpandedId(id);
-      if (sha) setTimeout(() => fetchDiff(sha, id), 600);
+      setExpandedId(sha);
+      void fetchDiff(sha, sha);
       setTimeout(() => fetchCommits(), 1200);
     };
     window.addEventListener('agent:processing', onProcessing);
     window.addEventListener('agent:tool_start', onToolStart);
-    window.addEventListener('agent:file_written', onFileWritten);
+    window.addEventListener('agent:commit', onCommit);
     return () => {
       window.removeEventListener('agent:processing', onProcessing);
       window.removeEventListener('agent:tool_start', onToolStart);
-      window.removeEventListener('agent:file_written', onFileWritten);
+      window.removeEventListener('agent:commit', onCommit);
     };
   }, [fetchDiff, fetchCommits]);
 
@@ -268,6 +289,14 @@ setActivities((prev) => [{
         {/* LIVE DIFF TAB */}
         {activeTab === 'live' && (
           <div className="p-4 space-y-3">
+            {user?.selectedRepo && !hasGitHubSession && (
+              <div role="alert" className="rounded-lg border border-danger/30 bg-danger/10 p-3 flex items-center justify-between gap-3">
+                <p className="text-xs text-danger">GitHub session not available. Reconnect GitHub to load diffs and commits.</p>
+                <button type="button" onClick={() => loginWithGitHub()} className="shrink-0 rounded-full border border-action text-action px-3 py-1 text-xs">
+                  Reconnect
+                </button>
+              </div>
+            )}
             {isAgentActive && (
               <div className="rounded-lg bg-parchment border border-hairline overflow-hidden">
                 <div className="px-4 py-3 flex items-center gap-3">
@@ -284,13 +313,34 @@ setActivities((prev) => [{
               </div>
             )}
 
-            {activities.length === 0 && (
+            {activities.length === 0 && commits.length === 0 && (
               <div className="py-16 text-center space-y-3">
                 <div className="text-4xl text-ink-muted font-mono">{'</>'}</div>
-                <p className="text-xs text-ink-muted">No file changes yet</p>
+                <p className="text-xs text-ink-muted">No commits to review yet</p>
                 <p className="text-xs text-ink-muted leading-relaxed max-w-48 mx-auto">
-                  Ask the agent to build something — live diffs appear here as each file is committed.
+                  Changes made by the agent show up here as soon as they are committed.
                 </p>
+              </div>
+            )}
+
+            {activities.length === 0 && commits.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-ink-muted">Recent commits</p>
+                {commits.slice(0, 10).map((c) => (
+                  <button
+                    key={c.fullSha}
+                    type="button"
+                    onClick={() => {
+                      setActivities((prev) => [{ id: c.fullSha, files: [], sha: c.fullSha, timestamp: Date.now(), status: 'loading' as const }, ...prev.filter((a) => a.id !== c.fullSha)]);
+                      setExpandedId(c.fullSha);
+                      void fetchDiff(c.fullSha, c.fullSha);
+                    }}
+                    className="w-full text-left rounded-lg bg-card border border-hairline px-3.5 py-2.5 hover:bg-parchment transition"
+                  >
+                    <span className="block text-xs text-ink truncate">{c.message}</span>
+                    <span className="block text-xs font-mono text-ink-muted">{c.hash} · {c.date}</span>
+                  </button>
+                ))}
               </div>
             )}
 
@@ -311,16 +361,20 @@ setActivities((prev) => [{
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                       </svg>
                     )}
-                    {act.status === 'pending' && (
-                      <div className="w-3.5 h-3.5 rounded-full border-2 border-hairline" />
-                    )}
                     {act.status === 'error' && (
                       <svg className="w-3.5 h-3.5 text-danger" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                       </svg>
                     )}
                   </div>
-                  <span className="flex-1 font-mono text-xs text-ink truncate">{act.path}</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block font-mono text-xs text-ink truncate">
+                      {act.files.length > 0 ? act.files.join(', ') : act.sha ? `Commit ${act.sha.slice(0, 7)}` : 'Commit'}
+                    </span>
+                    {act.files.length > 0 && (
+                      <span className="block text-xs text-ink-muted">{pluralFiles(act.files.length)}{act.branch ? ` on ${act.branch}` : ''}</span>
+                    )}
+                  </span>
                   <div className="flex items-center gap-2 shrink-0">
                     {act.diffs && act.diffs.length > 0 && (
                       <>
@@ -352,10 +406,12 @@ setActivities((prev) => [{
                       <div className="px-4 py-4 text-xs text-ink-muted text-center">File committed — no patch available.</div>
                     )}
                     {act.status === 'error' && (
-                      <div className="px-4 py-4 text-xs text-danger text-center">Could not fetch diff from GitHub.</div>
-                    )}
-                    {act.status === 'pending' && (
-                      <div className="px-4 py-4 text-xs text-ink-muted text-center">No commit SHA — diff unavailable.</div>
+                      <div className="px-4 py-4 text-xs text-danger text-center space-y-2">
+                        <p>Could not load this diff. {act.error}</p>
+                        <button type="button" onClick={() => void fetchDiff(act.sha || act.id, act.id)} className="rounded-full border border-action text-action px-3 py-1">
+                          Try again
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -368,6 +424,9 @@ setActivities((prev) => [{
         {/* COMMITS TAB */}
         {activeTab === 'commits' && (
           <div className="p-4 space-y-2.5">
+            {commitsError && (
+              <p role="alert" className="text-xs text-danger rounded-lg border border-danger/30 bg-danger/10 p-3">{commitsError}</p>
+            )}
             {commits.length > 0 ? (
               commits.map((c) => (
                 <div key={c.hash} className="p-3.5 rounded-lg bg-card border border-hairline text-xs space-y-1.5 hover:bg-parchment transition">

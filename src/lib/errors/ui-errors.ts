@@ -4,6 +4,8 @@
  * code was affected. Never includes raw stack traces or secrets.
  */
 
+import type { FailureCode } from './failure-codes';
+
 export type UiErrorCode =
   | 'PROVIDER_AUTH_ERROR'
   | 'PROVIDER_QUOTA_EXCEEDED'
@@ -131,6 +133,22 @@ export function classifyErrorText(text: string): UiErrorCode {
   if (/failed to fetch|networkerror|network error|econn|timed? ?out|aborted/.test(t)) {
     return 'CONNECTION_FAILED';
   }
+  return 'INTERNAL_ERROR';
+}
+
+/**
+ * Fallback for run events from older engines that send only `error` text, with no code.
+ * Maps the text to a FailureCode. "Turn limit reached" is not a failure, so callers must
+ * handle it before calling this.
+ */
+export function classifyFailure(text: string): FailureCode {
+  const t = (text || '').toLowerCase();
+  if (!t) return 'INTERNAL_ERROR';
+  if (/\b403\b|access denied|forbidden|\baccess\b/.test(t)) return 'ACCESS_DENIED';
+  if (/\bfile\b.*not found|no such file|\bENOENT\b/i.test(text || '')) return 'FILE_NOT_FOUND';
+  if (/\bmodel\b|api error|provider|openrouter/.test(t) && !/\b403\b|\b401\b/.test(t)) return 'MODEL_ERROR';
+  if (/\b404\b|not found/.test(t)) return 'REPO_NOT_FOUND';
+  if (/\b401\b|unauthorized|bad credentials|\btoken\b/.test(t)) return 'GITHUB_AUTH_FAILED';
   return 'INTERNAL_ERROR';
 }
 

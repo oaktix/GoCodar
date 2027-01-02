@@ -70,7 +70,7 @@ const GHOST_BUTTON =
 const CHIP_ATTENTION = 'rounded-full text-xs px-2.5 py-0.5 bg-action/10 text-action';
 
 export function MainWorkspace() {
-  const { user, isAuthenticated, isOnboarded, openAuthModal, isHydrating, logout } = useAuth();
+  const { user, isAuthenticated, isOnboarded, openAuthModal, isHydrating, logout, loginWithGitHub } = useAuth();
   const [section, setSection] = useState<Section>('home');
   const [projectTab, setProjectTab] = useState<ProjectTab>('chat');
   const [desktopPane, setDesktopPane] = useState<DesktopPane>('changes');
@@ -194,6 +194,8 @@ export function MainWorkspace() {
 
   // 3. Full workspace
   const repo = user?.selectedRepo;
+  // The GitHub token comes from the sign-in session. Without it, reads and writes fail, so say so up front.
+  const needsGitHubReconnect = Boolean(repo) && !user?.githubAccessToken;
 
   const settingsContent = (
     <div className="p-4 space-y-6">
@@ -345,6 +347,17 @@ export function MainWorkspace() {
   return (
     <div className="flex flex-col h-[100dvh] overflow-hidden bg-canvas text-ink font-sans">
       <Header currentWorkspace={repo || 'default-workspace'} />
+
+      {needsGitHubReconnect && (
+        <div role="alert" className="shrink-0 px-4 py-2.5 border-b border-danger/30 bg-danger/10 flex items-center justify-between gap-3">
+          <p className="text-xs text-danger">
+            GitHub session missing. The agent cannot read or write {repo} until you reconnect.
+          </p>
+          <button type="button" onClick={loginWithGitHub} className={`${GHOST_BUTTON} shrink-0 min-h-[36px] px-3 py-1 text-xs`}>
+            Reconnect GitHub
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 flex">
         {isDesktop && (

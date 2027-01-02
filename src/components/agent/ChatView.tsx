@@ -15,8 +15,16 @@ import { SessionsHistoryDrawer, ChatSession } from './SessionsHistoryDrawer';
 import { ModelSwitcherModal } from './ModelSwitcherModal';
 import { startRun, streamRunEvents, cancelRun } from '@/lib/agent/run-client';
 import type { AgentPlan } from '@/lib/agent/plan';
-import { classifyErrorText, describeUiError, UiErrorCode } from '@/lib/errors/ui-errors';
+import { classifyErrorText, classifyFailure, describeUiError, UiErrorCode } from '@/lib/errors/ui-errors';
+import { failureInfo, isFailureCode, FailureCode } from '@/lib/errors/failure-codes';
+import { FailureCard } from './FailureCard';
 import { FreeModelNotice, isFreeModelId } from '@/components/ui/FreeModelNotice';
+
+/** GitHub App install page. Undefined when the app slug is not configured; the install action is then hidden. */
+const GITHUB_APP_SLUG = process.env.NEXT_PUBLIC_GITHUB_APP_SLUG;
+const GITHUB_APP_INSTALL_URL = GITHUB_APP_SLUG
+  ? `https://github.com/apps/${GITHUB_APP_SLUG}/installations/new`
+  : undefined;
 
 export interface ToolActivity {
   id: string;
@@ -51,6 +59,8 @@ export interface ChatMessage {
   isSystemNotice?: boolean;
   /** Set when the failure is known locally (e.g. no key connected). Otherwise classified from text. */
   errorCode?: UiErrorCode;
+  /** Set when a run failed or stopped early. Rendered as a FailureCard. `remaining` lists unfinished steps. */
+  failure?: { code: FailureCode; detail?: string; remaining?: string[] };
   persona?: { title: string; icon: string };
   tools?: ToolActivity[];
   planSteps?: PlanStep[];
@@ -68,6 +78,12 @@ export interface ChatMessage {
 
 function cleanOutput(text: string): string {
   return text || '';
+}
+
+/** Build the failure stored on a message. Uses the engine's code when it is known, otherwise classifies the text. */
+function failureFromEvent(code: unknown, detail: string, remaining?: string[]): NonNullable<ChatMessage['failure']> {
+  const resolved: FailureCode = isFailureCode(code) ? code : classifyFailure(detail);
+  return { code: resolved, detail: detail.trim() || undefined, remaining };
 }
 
 export function ChatView() {
@@ -500,9 +516,15 @@ export function ChatView() {
   }, []);
 
   const handleInlineMerge = async (msgId: string, agentBranch: string, baseBranch: string) => {
+    const token = user?.githubAccessToken;
+    // A merge changes the user's branch on GitHub. It needs a live session and an explicit confirmation.
+    if (!token) {
+      showToast('GitHub session not available. Reconnect GitHub to merge.');
+      return;
+    }
+    if (!window.confirm(`Merge ${agentBranch} into ${baseBranch} on GitHub? This changes ${baseBranch}.`)) return;
     try {
       showToast(`Merging ${agentBranch} into ${baseBranch}...`);
-      const token = user?.githubAccessToken;
       const res = await fetch('/api/github/merge', {
         method: 'POST',
         headers: {
@@ -779,18 +801,16 @@ messages: history,
             } else if (event.type === 'tool_result') {
               setActiveToolStatus(`Completed ${event.tool}`);
               const pending = pendingToolCallsRef.current[event.id];
-              if (pending && (pending.tool === 'write_file' || pending.tool === 'create_file')) {
-                const shaMatch = (event.result || '').match(/SHA:\s*([a-f0-9]+)/i);
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new CustomEvent('agent:file_written', {
-                    detail: {
-                      path: pending.args.path || '',
-                      sha: shaMatch?.[1],
-                      result: event.result,
-                      timestamp: Date.now(),
-                    }
-                  }));
-                }
+              // A committed batch is the unit the Live diff panel shows. Writes are staged until their commit lands.
+              if (event.tool === 'atomic_commit' && event.commitSha && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('agent:commit', {
+                  detail: {
+                    sha: event.commitSha,
+                    files: Array.isArray(event.files) ? event.files : [],
+                    branch: event.branch || '',
+                    timestamp: Date.now(),
+                  },
+                }));
               }
               if (pending) delete pendingToolCallsRef.current[event.id];
 
@@ -957,8 +977,22 @@ messages: history,
                   };
                 })
               );
-            } else if (event.type === 'error') {
-              const errStr = String(event.error || '');
+            } else if (event.type === 'run_incomplete') {
+              // Planned steps were left before a failure or pause. Kept on the message; shown with the card.
+              const remaining = Array.isArray(event.remaining) ? event.remaining.map(String).filter(Boolean) : [];
+              setMessages((prev) =>
+                prev.map((msg) => {
+                  if (msg.id !== agentMsgId) return msg;
+                  return {
+                    ...msg,
+                    failure: msg.failure
+                      ? { ...msg.failure, remaining }
+                      : { code: 'RUN_INCOMPLETE', remaining },
+                  };
+                })
+              );
+            } else if (event.type === 'error' || event.type === 'run_failed') {
+              const errStr = String(event.error ?? event.message ?? '');
               if (errStr.toLowerCase().includes('turn limit reached') || errStr.toLowerCase().includes('max rounds')) {
                 setActiveToolStatus('');
                 if (typeof window !== 'undefined') {
@@ -980,14 +1014,24 @@ messages: history,
 
               streamFailed = true;
               setActiveToolStatus('');
+              const isNotConnected = event.code === 'NOT_CONNECTED';
               setMessages((prev) =>
                 prev.map((msg) => {
                   if (msg.id !== agentMsgId) return msg;
+                  // No key connected keeps its own card (remedy: connect a key). Every other failure uses a FailureCard;
+                  // the raw text goes to its technical details, not the message body.
+                  if (isNotConnected) {
+                    return {
+                      ...msg,
+                      content: msg.content ? `${msg.content}\n\n[Error]: ${cleanOutput(errStr)}` : cleanOutput(errStr || 'Agent stream error'),
+                      status: 'error',
+                      errorCode: 'NOT_CONNECTED',
+                    };
+                  }
                   return {
                     ...msg,
-                    content: msg.content ? `${msg.content}\n\n[Error]: ${cleanOutput(errStr)}` : cleanOutput(errStr || 'Agent stream error'),
                     status: 'error',
-                    errorCode: event.code === 'NOT_CONNECTED' ? 'NOT_CONNECTED' : msg.errorCode,
+                    failure: failureFromEvent(event.code, errStr, msg.failure?.remaining),
                   };
                 })
               );
@@ -1004,13 +1048,15 @@ messages: history,
       streamFailed = true;
       if (err.name === 'AbortError') return;
 
+      // Network or start-up failure. The API error code (when present) wins; otherwise the text is classified.
+      const detail = String(err?.message || 'Unable to reach the agent service.');
       setMessages((prev) =>
         prev.map((msg) => {
           if (msg.id !== agentMsgId) return msg;
           return {
             ...msg,
-            content: cleanOutput(`Connection error: ${err?.message || 'Unable to reach AI provider.'}`),
             status: 'error',
+            failure: failureFromEvent(err?.code, detail, msg.failure?.remaining),
           };
         })
       );
@@ -1046,6 +1092,26 @@ messages: history,
       }
     }
   };
+
+  // Re-send the last user message. Same behavior as the retry on the generic error card.
+  const retryLastMessage = () => {
+    const lastUserMsg = [...messages].reverse().find((msg) => msg.sender === 'user');
+    if (lastUserMsg) handleSend(lastUserMsg.content, { approvedPlan: lastUserMsg.approvedPlan });
+  };
+
+  const openSettingsTab = () => window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'settings' } }));
+
+  const renderFailureCard = (failure: NonNullable<ChatMessage['failure']>) => (
+    <FailureCard
+      info={failureInfo(failure.code)}
+      detail={failure.detail}
+      remaining={failure.remaining}
+      onRetry={retryLastMessage}
+      onSwitchModel={() => setIsModelPickerOpen(true)}
+      onOpenSettings={openSettingsTab}
+      installUrl={GITHUB_APP_INSTALL_URL}
+    />
+  );
 
   // What the next reply means, so the composer can say it. Derived from the latest agent message.
   const latestAgent = [...messages].reverse().find((m) => m.sender === 'agent');
@@ -1195,6 +1261,16 @@ messages: history,
                     </div>
                   )}
                 </div>
+              </div>
+            );
+          }
+
+          // Run failure: the engine's code (or the classified text) picks the copy; raw text stays in details.
+          if (m.status === 'error' && m.failure) {
+            return (
+              <div key={m.id} className="chat-message-item w-full max-w-xl self-start space-y-3">
+                {m.content && <div className="text-sm text-ink leading-relaxed whitespace-pre-wrap">{m.content}</div>}
+                {renderFailureCard(m.failure)}
               </div>
             );
           }
@@ -1371,6 +1447,9 @@ messages: history,
                   </div>
                 )}
 
+                {/* Partial run: planned steps were left (e.g. the run paused). Errors are shown by the error card above. */}
+                {m.failure && m.status !== 'error' && <div className="mt-3">{renderFailureCard(m.failure)}</div>}
+
                 {/* Proposed plan: waiting for approval. Nothing is written until the user approves. */}
                 {m.plan && (
                   <div className="mt-4 p-4 rounded-lg bg-card border border-hairline flex flex-col gap-3">
@@ -1428,7 +1507,13 @@ messages: history,
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
+                            // Approval starts a run that writes to GitHub. It needs a live GitHub session.
                             if (isProcessing || !m.plan) return;
+                            if (!user?.githubAccessToken) {
+                              showToast('GitHub session not available. Reconnect GitHub to run this plan.');
+                              return;
+                            }
+                            if (!window.confirm(`Run this plan and commit changes to ${user?.selectedBranch || 'main'}'s agent branch?`)) return;
                             setMessages((prev) =>
                               prev.map((msg) => (msg.id === m.id ? { ...msg, planApproved: true } : msg))
                             );

@@ -1172,7 +1172,16 @@ CRITICAL EXECUTION RULES:
             writtenFileCount += files.length;
             forcedAssignments = 0;
             const result = `Atomic commit ${sha.slice(0, 7)} on branch ${activeBranch} (${files.length} file(s)): ${files.map((f) => f.path).join(', ')}`;
-            enqueue({ type: 'tool_result', tool: 'atomic_commit', id: `ac_${Date.now()}`, result });
+            // commitSha and files let the UI show this commit's diff without parsing the text above.
+            enqueue({
+              type: 'tool_result',
+              tool: 'atomic_commit',
+              id: `ac_${Date.now()}`,
+              result,
+              commitSha: sha,
+              files: files.map((f) => f.path),
+              branch: activeBranch,
+            });
             turnMessages.push({
               role: 'user',
               content: `COMMITTED successfully. ${result}`,

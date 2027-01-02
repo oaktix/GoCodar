@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
+import { lineDiff } from '@/lib/diff/line-diff';
 import { FileListSkeleton, DiffSkeleton } from '@/components/ui/SkeletonLoader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
@@ -43,12 +44,23 @@ export function MobileEditor() {
   const [loadingContent, setLoadingContent] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The file as it is on GitHub. Edits are compared against this before anything is committed. */
+  const [original, setOriginal] = useState('');
+  const [showReview, setShowReview] = useState(false);
 
   const repo = user?.selectedRepo;
   const activeBranch = user?.selectedBranch || 'main';
   const token = user?.githubAccessToken;
+  const dirty = selectedFile !== null && fileContent !== original;
+  const review = useMemo(
+    () => (showReview && dirty ? lineDiff(original, fileContent) : null),
+    [showReview, dirty, original, fileContent]
+  );
+
+  /** GitHub paths keep their slashes, but each segment must be encoded (spaces, #, ?). */
+  const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
   // 1. Fetch available branches for the repository
   useEffect(() => {
@@ -139,7 +151,7 @@ export function MobileEditor() {
 
       try {
         const res = await fetch(
-          `https://api.github.com/repos/${repo}/contents/${selectedFile}?ref=${encodeURIComponent(activeBranch)}`,
+          `https://api.github.com/repos/${repo}/contents/${encodePath(selectedFile)}?ref=${encodeURIComponent(activeBranch)}`,
           { headers }
         );
         const data = await res.json();
@@ -151,9 +163,14 @@ export function MobileEditor() {
           }
           const decoded = new TextDecoder('utf-8').decode(bytes);
           setFileContent(decoded);
+          setOriginal(decoded);
           setFileSha(data.sha);
+          setShowReview(false);
+          setSaveMsg(null);
+        } else if (res.status === 401 || (res.status === 404 && !token)) {
+          setError('GitHub session not available. Reconnect GitHub to open this file.');
         } else {
-          setError(data.message || 'Could not load file content.');
+          setError(data.message || `Could not load this file (GitHub ${res.status}).`);
         }
       } catch (err: any) {
         setError(err.message || 'Failed to fetch file content.');
@@ -168,7 +185,11 @@ export function MobileEditor() {
   // 4. Save file back to GitHub
   const handleSaveToGitHub = async () => {
     if (!repo || !selectedFile || !token) {
-      setSaveMsg('❌ GitHub token required to commit');
+      setSaveMsg({ kind: 'error', text: 'GitHub session not available. Reconnect GitHub to commit.' });
+      return;
+    }
+    if (!dirty) {
+      setSaveMsg({ kind: 'error', text: 'No changes to commit.' });
       return;
     }
 
@@ -183,7 +204,7 @@ export function MobileEditor() {
       }
       const encodedContent = btoa(binaryStr);
 
-      const res = await fetch(`https://api.github.com/repos/${repo}/contents/${selectedFile}`, {
+      const res = await fetch(`https://api.github.com/repos/${repo}/contents/${encodePath(selectedFile)}`, {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -198,16 +219,20 @@ export function MobileEditor() {
         }),
       });
 
-      const resData = await res.json();
+      const resData = await res.json().catch(() => ({}));
       if (res.ok) {
         if (resData.content?.sha) setFileSha(resData.content.sha);
-        setSaveMsg('✓ Committed live to GitHub!');
-        setTimeout(() => setSaveMsg(null), 3000);
+        setOriginal(fileContent);
+        setShowReview(false);
+        setSaveMsg({ kind: 'ok', text: `Committed to ${activeBranch}.` });
+        setTimeout(() => setSaveMsg(null), 4000);
+      } else if (res.status === 409) {
+        setSaveMsg({ kind: 'error', text: 'The file changed on GitHub since you opened it. Reload the file, then apply your edit again.' });
       } else {
-        setSaveMsg(`❌ ${resData.message || 'Commit failed'}`);
+        setSaveMsg({ kind: 'error', text: `Commit failed (GitHub ${res.status}). ${resData.message || ''}`.trim() });
       }
     } catch {
-      setSaveMsg('❌ Error committing to GitHub');
+      setSaveMsg({ kind: 'error', text: 'Could not reach GitHub. Check your connection and try again.' });
     } finally {
       setIsSaving(false);
     }
@@ -227,7 +252,7 @@ export function MobileEditor() {
           description="Connect and select a GitHub repository from workspace settings to browse files, review code, and commit edits live."
           actionLabel="Select repository"
           onAction={() => {
-            window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'profile' } }));
+            window.dispatchEvent(new CustomEvent('switch-tab', { detail: { tab: 'settings' } }));
           }}
         />
       </div>
@@ -343,12 +368,44 @@ export function MobileEditor() {
           <div data-lenis-prevent className="flex-1 overflow-auto bg-canvas">
             {loadingContent ? (
               <DiffSkeleton />
+            ) : showReview && review ? (
+              <div className="p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-ink-soft">
+                    <span className="text-success font-semibold">+{review.additions}</span>{' '}
+                    <span className="text-danger font-semibold">-{review.deletions}</span> against {activeBranch} on GitHub
+                  </span>
+                  <button type="button" onClick={() => setShowReview(false)} className="rounded-full border border-hairline px-3 py-1 text-ink-soft hover:text-ink">
+                    Back to editor
+                  </button>
+                </div>
+                {review.tooLarge ? (
+                  <p className="text-xs text-ink-muted">This change is too large to preview line by line. Commit it, then review it in Source control.</p>
+                ) : review.additions + review.deletions === 0 ? (
+                  <p className="text-xs text-ink-muted">No line changes. Only whitespace or line endings may differ.</p>
+                ) : (
+                  <pre className="rounded-lg border border-hairline bg-card overflow-x-auto text-xs font-mono leading-relaxed">
+                    {review.lines.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={`px-3 whitespace-pre ${
+                          line.type === 'add' ? 'bg-success/10 text-success' : line.type === 'del' ? 'bg-danger/10 text-danger' : 'text-ink-soft'
+                        }`}
+                      >
+                        {line.type === 'add' ? '+ ' : line.type === 'del' ? '- ' : '  '}
+                        {line.text}
+                      </div>
+                    ))}
+                  </pre>
+                )}
+              </div>
             ) : (
               <textarea
                 value={fileContent}
                 onChange={(e) => setFileContent(e.target.value)}
                 className="w-full h-full bg-transparent text-ink font-mono text-xs focus:outline-none resize-none p-4 leading-relaxed"
                 spellCheck={false}
+                aria-label={selectedFile ? `Edit ${selectedFile}` : 'File editor'}
               />
             )}
           </div>
@@ -360,11 +417,22 @@ export function MobileEditor() {
             </span>
             <div className="flex items-center gap-2">
               {saveMsg && (
-                <span className={`text-xs ${saveMsg.startsWith('✓') ? 'text-success' : 'text-danger'}`}>{saveMsg}</span>
+                <span role="status" className={`text-xs ${saveMsg.kind === 'ok' ? 'text-success' : 'text-danger'}`}>{saveMsg.text}</span>
+              )}
+              {dirty && !loadingContent && (
+                <span className="text-xs text-action font-semibold">Unsaved changes</span>
               )}
               <button
+                type="button"
+                onClick={() => setShowReview((v) => !v)}
+                disabled={!dirty || loadingContent}
+                className="rounded-full border border-action text-action px-3 py-1.5 text-xs transition disabled:opacity-30"
+              >
+                {showReview ? 'Hide diff' : 'Review changes'}
+              </button>
+              <button
                 onClick={handleSaveToGitHub}
-                disabled={isSaving || !selectedFile || loadingContent}
+                disabled={isSaving || !selectedFile || loadingContent || !dirty}
                 className={`${PRIMARY_BUTTON} text-xs transition disabled:opacity-30`}
               >
                 {isSaving ? (

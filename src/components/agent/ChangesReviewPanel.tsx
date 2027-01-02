@@ -91,7 +91,14 @@ export function ChangesReviewPanel() {
       if (!cmpRes.ok) {
         setFiles([]);
         setPhase('idle');
-        setBanner({ kind: 'error', text: 'Could not load the diff for this run.' });
+        const body = await cmpRes.json().catch(() => null);
+        const reason = body?.error?.message as string | undefined;
+        setBanner({
+          kind: 'error',
+          text: cmpRes.status === 401 || (cmpRes.status === 404 && !token)
+            ? 'GitHub session not available. Reconnect GitHub to load this diff.'
+            : `Could not load the diff for ${runData.agent_branch}. ${reason ?? ''}`.trim(),
+        });
         return;
       }
       const cmpData = (await cmpRes.json()).data;
@@ -113,6 +120,11 @@ export function ChangesReviewPanel() {
 
   const approveAndMerge = async () => {
     if (!run?.agent_branch) return;
+    if (!token) {
+      setBanner({ kind: 'error', text: 'GitHub session not available. Reconnect GitHub to merge.' });
+      return;
+    }
+    if (!window.confirm(`Merge ${run.agent_branch} into ${baseBranch} on GitHub? This changes ${baseBranch}.`)) return;
     setMerging(true);
     try {
       const res = await fetch('/api/github/merge', {

@@ -19,6 +19,28 @@ const MAX_BACKOFF_MS = 10_000;
 /** One attempt to reach the server. A cold start can hold a request open, so each try has a limit. */
 const ATTEMPT_TIMEOUT_MS = 30_000;
 
+/** An error from the run API. `code` is the server's failure code when it sent one. */
+export class RunError extends Error {
+  code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'RunError';
+    this.code = code;
+  }
+}
+
+/** Read `{ error: { code, message } }` from a response body without throwing. */
+async function readApiError(res: Response): Promise<{ message?: string; code?: string } | null> {
+  const json = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  const err = json?.error;
+  if (!err || typeof err !== 'object') return null;
+  const { code, message } = err as { code?: unknown; message?: unknown };
+  return {
+    code: typeof code === 'string' ? code : undefined,
+    message: typeof message === 'string' ? message : undefined,
+  };
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const backoff = (failures: number) => Math.min(MAX_BACKOFF_MS, 500 * 2 ** Math.min(failures, 5));
 
@@ -58,9 +80,10 @@ export async function startRun(body: unknown, signal?: AbortSignal): Promise<str
     },
     signal
   );
-  const json = (await res.json().catch(() => null)) as { data?: { runId?: string }; error?: { message?: string } } | null;
+  const json = (await res.json().catch(() => null)) as { data?: { runId?: string }; error?: { code?: unknown; message?: string } } | null;
   if (!res.ok || !json?.data?.runId) {
-    throw new Error(json?.error?.message || `Could not start the agent (${res.status}).`);
+    const code = typeof json?.error?.code === 'string' ? json.error.code : undefined;
+    throw new RunError(json?.error?.message || `Could not start the agent (${res.status}).`, code);
   }
   return json.data.runId;
 }
@@ -82,9 +105,12 @@ export async function* streamRunEvents(runId: string, signal?: AbortSignal): Asy
       throw err;
     }
 
-    if (res.status === 401) throw new Error('Your sign-in expired. Sign in again to see this run.');
-    if (res.status === 404) throw new Error('This run no longer exists.');
-    if (!res.ok) throw new Error(`Could not read run progress (${res.status}).`);
+    if (res.status === 401) throw new RunError('Your sign-in expired. Sign in again to see this run.', (await readApiError(res))?.code);
+    if (res.status === 404) throw new RunError('This run no longer exists.', (await readApiError(res))?.code);
+    if (!res.ok) {
+      const apiError = await readApiError(res);
+      throw new RunError(`Could not read run progress (${res.status}).`, apiError?.code);
+    }
 
     const json = (await res.json()) as {
       data: { terminal: boolean; events: RunEvent[] };
