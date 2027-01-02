@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { countNeedsYou, type Run } from '@/components/screens/inbox';
 
 /** Top-level sections. The project workspace is opened from Home or Projects. */
 export type Section = 'home' | 'projects' | 'activity' | 'settings' | 'project';
@@ -39,6 +40,34 @@ interface BottomNavProps {
  */
 export function BottomNav({ section, onChange }: BottomNavProps) {
   const active = section === 'project' ? 'projects' : section;
+  const [needsYou, setNeedsYou] = useState(0);
+
+  // Attention badge on Activity: runs waiting for an answer or a decision. Refreshes every minute and
+  // when the app comes back to the foreground. Signed-out users get no badge.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetch('/api/agent/runs?limit=50', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const json = (await res.json()) as { data?: { runs?: Run[] } };
+          if (!cancelled) setNeedsYou(countNeedsYou(json.data?.runs ?? []));
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const timer = setInterval(load, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
   return (
     <nav
       aria-label="Primary"
@@ -58,9 +87,19 @@ export function BottomNav({ section, onChange }: BottomNavProps) {
             }`}
           >
             {isActive && <span className="absolute top-0 inset-x-5 h-0.5 bg-gradient-to-r from-[#fc4c02] via-[#ef2cc1] to-[#bdbbff] rounded-full" />}
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isActive ? 2.25 : 1.8} d={item.iconPath} />
-            </svg>
+            <span className="relative">
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isActive ? 2.25 : 1.8} d={item.iconPath} />
+              </svg>
+              {item.id === 'activity' && needsYou > 0 && (
+                <span
+                  aria-label={`${needsYou} need you`}
+                  className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#070724] text-[10px] font-bold font-mono leading-4 text-center"
+                >
+                  {needsYou}
+                </span>
+              )}
+            </span>
             <span className="text-[11px] font-medium tracking-wide">{item.label}</span>
           </button>
         );

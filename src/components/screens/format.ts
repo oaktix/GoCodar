@@ -29,6 +29,8 @@ export function runStatusInfo(status: string | null | undefined): RunStatusInfo 
       return { label: 'Done', tone: 'success' };
     case 'completed_verification_failed':
       return { label: 'Done, not verified', tone: 'attention' };
+    case 'needs_input':
+      return { label: 'Question', tone: 'attention' };
     case 'turn_limit_reached':
       return { label: 'Needs you', tone: 'attention' };
     case 'failed':

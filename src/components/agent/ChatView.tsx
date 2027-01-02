@@ -2,10 +2,11 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { gsap } from 'gsap';
-import { subscribeToPushNotifications, sendLocalNotification } from '@/lib/notifications/push-service';
+import { restorePushSubscription, subscribeToPushNotifications, sendLocalNotification } from '@/lib/notifications/push-service';
 import { retrieveAiKey } from '@/lib/security/key-store';
 import { useAuth } from '@/lib/auth/auth-context';
 import { DEFAULT_CLIENT_OPENROUTER_MODEL, sanitizeModel } from '@/lib/ai/defaults';
+
 import { MessageSkeleton } from '@/components/ui/SkeletonLoader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
@@ -38,7 +39,9 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   mode?: 'plan' | 'build';
-  status?: 'queued' | 'thinking' | 'done' | 'error' | 'stopped';
+  status?: 'queued' | 'thinking' | 'done' | 'error' | 'stopped' | 'needs_input';
+  /** The run's intent. A reply to a needs_input question continues with the same intent. */
+  intent?: 'question' | 'plan' | 'build';
   turnLimitReached?: boolean;
   suggestedPrompt?: string;
   rounds?: number;
@@ -248,6 +251,21 @@ export function ChatView() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeToolStatus, setActiveToolStatus] = useState<string>('');
   const [activePersona, setActivePersona] = useState<{ title: string; icon: string } | null>(null);
+  /** Agent messages whose activity log is open. The log is hidden by default to keep the chat to results. */
+  const [openLogIds, setOpenLogIds] = useState<Set<string>>(() => new Set());
+  const [showAlertsPrompt, setShowAlertsPrompt] = useState(false);
+  const toggleLog = (id: string) =>
+    setOpenLogIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  // Re-attach an existing push subscription silently on load, so alerts keep working after a reload.
+  useEffect(() => {
+    void restorePushSubscription();
+  }, []);
   const [executionMode, setExecutionMode] = useState<'plan' | 'build'>('plan');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
@@ -514,8 +532,23 @@ export function ChatView() {
     }
   };
 
-  const handleInlineDiscard = (msgId: string, agentBranch: string) => {
-    if (confirm(`Discard changes from branch ${agentBranch}?`)) {
+  // Discard deletes the agent branch on GitHub. The card only changes once GitHub confirms it.
+  const handleInlineDiscard = async (msgId: string, agentBranch: string) => {
+    if (!confirm(`Discard changes from branch ${agentBranch}? The branch will be deleted.`)) return;
+    const repo = user?.selectedRepo;
+    if (!repo || !user?.githubAccessToken) {
+      showToast('Connect GitHub to discard this branch.');
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/github/branch?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(agentBranch)}`,
+        { method: 'DELETE', headers: { 'x-github-token': user.githubAccessToken } }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.error) {
+        throw new Error(json?.error?.message || 'Discard failed');
+      }
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === msgId && msg.mergeInfo
@@ -524,6 +557,8 @@ export function ChatView() {
         )
       );
       showToast(`Discarded branch ${agentBranch}`);
+    } catch (err: any) {
+      showToast(`Discard failed: ${err.message || 'Check permissions'}`);
     }
   };
 
@@ -623,7 +658,22 @@ export function ChatView() {
 
     // Only an explicit action (approve / build / plan button) sets the intent here. Typed messages are
     // classified by the agent (src/lib/agent/intent.ts), so a question is never turned into a build.
-    const modeToUse = forceMode || executionMode;
+    // A reply to a paused run (needs_input) continues with that run's intent, so "yes" or "the blue one"
+    // finishes the same task instead of being classified as a new question.
+    const lastAgent = [...messages].reverse().find((m) => m.sender === 'agent');
+    const resumeIntent = lastAgent?.status === 'needs_input' ? lastAgent.intent ?? 'question' : undefined;
+    const runIntent = resumeIntent ?? forceMode;
+    const modeToUse: 'plan' | 'build' = runIntent === 'build' ? 'build' : runIntent ? 'plan' : executionMode;
+
+    // Alerts: ask once, on the first run, so the user hears about finished work and questions.
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'default' &&
+      !localStorage.getItem('gocodar_alerts_dismissed')
+    ) {
+      setShowAlertsPrompt(true);
+    }
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -675,7 +725,7 @@ export function ChatView() {
         {
 messages: history,
           mode: modeToUse,
-          intent: forceMode,
+          intent: runIntent,
           provider: activeSession.provider || user?.aiProvider || 'openrouter',
           model: activeSession.model || user?.aiModel || DEFAULT_CLIENT_OPENROUTER_MODEL,
           apiKey: aiKey || '',
@@ -835,6 +885,28 @@ messages: history,
                     planSteps: incomingTasks.length > 0 ? incomingTasks : msg.planSteps,
                   };
                 })
+              );
+            } else if (event.type === 'needs_input') {
+              // The agent paused to ask a question. Stop the live indicator and show the question.
+              setIsProcessing(false);
+              setActiveToolStatus('');
+              setActivePersona(null);
+              localStorage.removeItem('gocodar_active_run');
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('agent:processing', { detail: { active: false } }));
+              }
+              setMessages((prev) =>
+                prev.map((msg) =>
+                  msg.id === agentMsgId
+                    ? {
+                        ...msg,
+                        status: 'needs_input',
+                        content: String(event.question || 'The agent needs more information.'),
+                        intent: event.intent === 'build' || event.intent === 'plan' ? event.intent : 'question',
+                        mode: event.mode === 'build' ? 'build' : 'plan',
+                      }
+                    : msg
+                )
               );
             } else if (event.type === 'done') {
               setActiveToolStatus('');
@@ -1294,8 +1366,35 @@ messages: history,
                   </div>
                 )}
 
-                {/* Tool Activity Timeline */}
-                {m.tools && m.tools.length > 0 && (
+                {/* Status line: the run happens in the background. The full log opens on tap. */}
+                {m.sender === 'agent' && (m.status === 'thinking' || (m.tools && m.tools.length > 0)) && (
+                  <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[11px] text-white/70">
+                    <span className="truncate flex items-center gap-2 min-w-0">
+                      {m.status === 'thinking' && (
+                        <svg className="w-3 h-3 animate-spin text-[#c8f6f9] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                      )}
+                      <span className="truncate">
+                        {m.status === 'thinking'
+                          ? activeToolStatus || 'Working in the background'
+                          : `Finished${m.tools && m.tools.length ? ` · ${m.tools.length} steps` : ''}`}
+                      </span>
+                    </span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleLog(m.id);
+                      }}
+                      className="shrink-0 px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] uppercase tracking-wider text-white/70 hover:text-white transition"
+                    >
+                      {openLogIds.has(m.id) ? 'Hide log' : 'Show log'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Tool Activity Timeline (part of the log) */}
+                {openLogIds.has(m.id) && m.tools && m.tools.length > 0 && (
                   <div className="mb-3 space-y-1.5 p-2.5 rounded bg-[#010120] border border-white/10 text-[11px]">
                     <div className="text-white/40 font-mono text-[10px] uppercase tracking-wider mb-1">
                       AGENT SKILL EXECUTION
@@ -1330,10 +1429,17 @@ messages: history,
                   </div>
                 )}
 
-                {/* Main Content */}
-                <div className="whitespace-pre-wrap">
-                  {m.content}
-                </div>
+                {/* Main Content: the result, or the question when the agent is waiting for an answer */}
+                {(m.sender === 'user' || m.status !== 'thinking' || openLogIds.has(m.id)) && (
+                  <div className="whitespace-pre-wrap">
+                    {m.content}
+                  </div>
+                )}
+                {m.status === 'needs_input' && (
+                  <div className="mt-2 text-[10px] text-[#c8f6f9] font-mono uppercase tracking-wider">
+                    Waiting for your answer. Reply below.
+                  </div>
+                )}
 
                 {/* Implementation Plan */}
                 {m.planSteps && m.planSteps.length > 0 && (
@@ -1456,7 +1562,18 @@ messages: history,
                     </div>
 
                     {/* 1-Tap Action Buttons */}
-                    {m.mergeInfo.status === 'pending' && (
+                    {m.mergeInfo.status === 'pending' && user?.selectedRepo && (
+                  <a
+                    href={`https://github.com/${user.selectedRepo}/compare/${m.mergeInfo.baseBranch}...${m.mergeInfo.agentBranch}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="mb-2 block text-center py-2 px-3 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[#c8f6f9] text-[11px] font-mono uppercase tracking-wider transition"
+                  >
+                    View diff on GitHub
+                  </a>
+                )}
+                {m.mergeInfo.status === 'pending' && (
                       <div className="flex items-center gap-2 pt-1">
                         <button
                           onClick={(e) => {
@@ -1517,6 +1634,34 @@ messages: history,
                 setInput(prompt);
               }}
             />
+          </div>
+        )}
+
+        {/* Alerts: offered once, on the first run. Without it, finished work and questions are easy to miss. */}
+        {showAlertsPrompt && (
+          <div className="rounded border border-[#c8f6f9]/20 bg-[#070724] p-3 flex items-center justify-between gap-3 font-mono text-[11px]">
+            <span className="text-white/80">Turn on alerts to hear when the agent finishes or needs your answer.</span>
+            <div className="flex gap-2 shrink-0">
+              <button
+                onClick={async () => {
+                  const ok = await subscribeToPushNotifications();
+                  setShowAlertsPrompt(false);
+                  showToast(ok ? 'Alerts are on' : 'Alerts are not enabled on this device');
+                }}
+                className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-white text-[10px] uppercase tracking-wider font-semibold transition"
+              >
+                Turn on
+              </button>
+              <button
+                onClick={() => {
+                  localStorage.setItem('gocodar_alerts_dismissed', '1');
+                  setShowAlertsPrompt(false);
+                }}
+                className="px-3 py-1.5 rounded text-white/60 hover:text-white text-[10px] uppercase tracking-wider transition"
+              >
+                Not now
+              </button>
+            </div>
           </div>
         )}
 

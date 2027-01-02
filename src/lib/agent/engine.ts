@@ -83,6 +83,20 @@ const AGENT_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'ask_user',
+      description: 'Ask the user one specific question when the request cannot be completed without their answer (for example which of two options they want). The run pauses until they reply. Do not use this for things you can find in the repository yourself.',
+      parameters: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'One clear question for the user, with the options if there are any.' },
+        },
+        required: ['question'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'create_file',
       description: 'Create a new file in the repository that does not exist yet.',
       parameters: {
@@ -101,7 +115,8 @@ const AGENT_TOOLS = [
 // ── Skill Persona Detector ───────────────────────────────────────────────────
 
 // Tools that never mutate the repository. Plan mode restricts the worker to these.
-const READ_ONLY_TOOL_NAMES = new Set(['read_file', 'list_files', 'search_code']);
+// ask_user does not touch the repository, so question and plan runs may use it too.
+const READ_ONLY_TOOL_NAMES = new Set(['read_file', 'list_files', 'search_code', 'ask_user']);
 
 function detectSkillPersona(prompt: string, lastPath?: string): { name: string; title: string; icon: string } {
   const p = (prompt + ' ' + (lastPath || '')).toLowerCase();
@@ -1050,6 +1065,20 @@ ${executionMode === 'plan'
           role = 'worker';
         };
 
+        // The agent asked the user a question. The run stops here in a paused state. The user's reply
+        // starts a new run from the same conversation, so nothing is lost and nothing keeps running.
+        const pauseForInput = async (question: string) => {
+          const text = question.trim().slice(0, 1500) || 'The agent needs more information before it continues.';
+          enqueue({ type: 'needs_input', question: text, intent, mode: executionMode });
+          await updateRunLog(runLogId, {
+            status: 'needs_input',
+            completion_summary: text.slice(0, 4000),
+            rounds: turn,
+            agent_branch: activeBranch,
+          });
+          await notifyRun('attention', 'Agent has a question', text.split('\n')[0].slice(0, 180));
+        };
+
         const runVerification = async (): Promise<'queued' | VerificationResult | null> => {
           if (
             executionMode !== 'build' ||
@@ -1266,6 +1295,13 @@ ${executionMode === 'plan'
               hasToolCalls = false;
               toolCalls = [];
             } else {
+              // The worker asked the user something: pause the run instead of guessing.
+              const askCall = toolCalls.find((tc) => tc.name === 'ask_user');
+              if (askCall) {
+                await pauseForInput(String(askCall.args?.question ?? ''));
+                break;
+              }
+
               if (!workerStatusShown) {
                 workerStatusShown = true;
                 emitRoleStatus('worker', 'executing assigned task');
