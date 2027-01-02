@@ -861,6 +861,8 @@ ${executionMode === 'plan'
         let workerStatusShown = false;
         let retries = 3;
         let turnMessages: any[] = [];
+        let workerMessages: any[] = [];
+        let orchestratorMessages: any[] = [];
         let taskThreadStarted = false;
         let emptyReplies = 0;
 
@@ -923,17 +925,27 @@ ${executionMode === 'plan'
         // always OpenAI-compatible (OpenRouter); the worker follows its own provider.
         let turnIsOpenAiCompat = isOpenAiCompat;
 
-        // Single brain on the user's connected provider/key/model. Orchestrator
-        // turns are single-shot (no tools) and rebuilt from history; worker threads
-        // PERSIST across loop iterations so tool calls/results survive.
+        // Single brain on the user's connected provider/key/model, in two separate threads:
+        //  - orchestrator: rebuilt from `history` on every orchestrator turn (no tool state kept).
+        //  - worker: created once from `history`, then PERSISTS across turns so its tool calls and
+        //    tool results survive. Orchestrator turns never touch it.
+        // `turnMessages` always points at the thread used by the current request.
         const buildModelRequest = (sysContent: string, useTools: boolean): Promise<Response> => {
           const isWorkerTurn = role === 'worker';
-          if (!isWorkerTurn || !taskThreadStarted) {
-            turnIsOpenAiCompat = isOpenAiCompat;
-            turnMessages = turnIsOpenAiCompat
+          turnIsOpenAiCompat = isOpenAiCompat;
+          if (isWorkerTurn) {
+            if (!taskThreadStarted) {
+              workerMessages = turnIsOpenAiCompat
+                ? [{ role: 'system', content: sysContent }, ...history]
+                : [...history];
+              taskThreadStarted = true;
+            }
+            turnMessages = workerMessages;
+          } else {
+            orchestratorMessages = turnIsOpenAiCompat
               ? [{ role: 'system', content: sysContent }, ...history]
               : [...history];
-            if (isWorkerTurn) taskThreadStarted = true;
+            turnMessages = orchestratorMessages;
           }
 
           const activeAgentTools = executionMode === 'plan'
@@ -1034,8 +1046,9 @@ ${executionMode === 'plan'
           });
           const taskAssignment = `ASSIGNED TASK (execute now, then reply with FEEDBACK: ...):\n${task}`;
           history.push({ role: 'user', content: taskAssignment });
-          if (taskThreadStarted && turnMessages.length > 0) {
-            turnMessages.push({ role: 'user', content: taskAssignment });
+          // The worker's own thread continues; a brand-new thread is built from history on its first turn.
+          if (taskThreadStarted) {
+            workerMessages.push({ role: 'user', content: taskAssignment });
           }
           role = 'worker';
         };
@@ -1170,7 +1183,9 @@ ${executionMode === 'plan'
               if (chokedOnTools) workerToolsDisabled = true;
               continue;
             }
-            enqueue({ type: 'error', error: `Model API error (${modelRes.status}): ${errText}` });
+            const lastMsg = turnMessages[turnMessages.length - 1];
+            const where = `[thread=${role}, messages=${turnMessages.length}, last=${lastMsg?.role ?? 'none'}]`;
+            enqueue({ type: 'error', error: `Model API error (${modelRes.status}) ${where}: ${errText}` });
             await updateRunLog(runLogId, { status: 'failed', error_message: `Model API error ${modelRes.status}`.slice(0, 2000), rounds: turn });
             await notifyRun('run_failed', 'Agent run failed', `Model API error ${modelRes.status}. Open GoCodar to retry or switch model.`);
             break;
@@ -1408,7 +1423,9 @@ ${executionMode === 'plan'
               parsed.tasks.length > 0
                 ? `${feedback}\n\nTASKS:\n${parsed.tasks.map((t, i) => `${i + 1}. ${t}`).join('\n')}`
                 : feedback;
-            history.push({ role: 'assistant', content: handoff });
+            // The worker's report is input to the orchestrator, so it is stored as a user message.
+            // That keeps every orchestrator request ending with a user turn.
+            history.push({ role: 'user', content: `WORKER REPORT:\n${handoff}` });
             await streamWords(feedback);
 
             // Flush this turn's staged files as one atomic commit.
